@@ -5,7 +5,7 @@ use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection};
 
 use super::field_repo::FieldRow;
-use crate::models::{CellValue, RecordDto};
+use crate::models::{CellValue, FieldType, RecordDto};
 use crate::server::ids::{new_id, RECORD};
 
 /// Quote a physical identifier. Names are always generated from ids, never typed by a user; the
@@ -62,9 +62,8 @@ pub fn list(
         .query_map(params_from_iter(all), |r| {
             let mut cells = HashMap::new();
             for (i, f) in fields.iter().enumerate() {
-                // Every type is TEXT today; read by `f.dto.field_type` once other types exist.
-                let v: Option<String> = r.get(2 + i)?;
-                cells.insert(f.dto.id.clone(), v.map_or(CellValue::Null, CellValue::Text));
+                let v = cell_from_sql(f.dto.field_type, r.get::<_, Value>(2 + i)?);
+                cells.insert(f.dto.id.clone(), v);
             }
             Ok(RecordDto { id: r.get(0)?, auto_number: r.get(1)?, cells })
         })?
@@ -72,7 +71,7 @@ pub fn list(
     rows
 }
 
-pub fn update_cell(c: &Connection, table: &str, record_id: &str, column: &str, value: Option<&str>) -> rusqlite::Result<usize> {
+pub fn update_cell(c: &Connection, table: &str, record_id: &str, column: &str, value: Value) -> rusqlite::Result<usize> {
     c.execute(
         &format!(
             "UPDATE {} SET {} = ?1, __last_modified_time = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE __id = ?2",
@@ -81,4 +80,20 @@ pub fn update_cell(c: &Connection, table: &str, record_id: &str, column: &str, v
         ),
         params![value, record_id],
     )
+}
+
+/// SQLite value -> cell, by the field's type (see `FieldType::db_field_type`). Checkbox stores
+/// 1 or NULL; a multi select stores a JSON array of choice ids.
+fn cell_from_sql(t: FieldType, v: Value) -> CellValue {
+    match (t, v) {
+        (_, Value::Null) => CellValue::Null,
+        (FieldType::Checkbox, Value::Integer(i)) => CellValue::Bool(i != 0),
+        (t, Value::Integer(i)) if t.is_numeric() => CellValue::Number(i as f64),
+        (t, Value::Real(f)) if t.is_numeric() => CellValue::Number(f),
+        (FieldType::Date, Value::Text(s)) => CellValue::Date(s),
+        (FieldType::SingleSelect, Value::Text(s)) => CellValue::Select(vec![s]),
+        (FieldType::MultipleSelect, Value::Text(s)) => CellValue::Select(serde_json::from_str(&s).unwrap_or_default()),
+        (_, Value::Text(s)) => CellValue::Text(s),
+        _ => CellValue::Null,
+    }
 }

@@ -1,11 +1,11 @@
 use dioxus::prelude::*;
 
-use crate::models::{FieldDto, FieldType};
+use crate::models::{FieldDto, FieldOptions, FieldType};
 
 #[post("/api/table/{table_id}/field")]
-pub async fn create_field(table_id: String, name: Option<String>, field_type: FieldType) -> Result<FieldDto, ServerFnError> {
+pub async fn create_field(table_id: String, name: Option<String>, field_type: FieldType, options: Option<FieldOptions>) -> Result<FieldDto, ServerFnError> {
     crate::server::db::run(move |c| {
-        crate::server::services::field_service::create_field(c, &table_id, name, field_type)
+        crate::server::services::field_service::create_field(c, &table_id, name, field_type, options)
     })
     .await
 }

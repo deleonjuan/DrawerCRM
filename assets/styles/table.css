@@ -45,3 +45,33 @@
 /* Add row: a "+" in the row-number column; the whole row is clickable. */
 .tg-add-row td { cursor: pointer; }
 .tg-add-row-fill { width: 100%; height: 35px; }
+
+/* Cell kinds beyond text */
+.grid-cell-wrap { position: relative; height: 35px; }
+.grid-cell-center { display: flex; align-items: center; justify-content: center; }
+.grid-check { width: 16px; height: 16px; accent-color: #0a84ff; cursor: pointer; }
+.grid-cell-long { height: 35px; padding: 8px 10px; resize: none; overflow: hidden; line-height: 18px; }
+.grid-cell-long:focus { height: 120px; position: absolute; z-index: 5; overflow: auto; }
+.grid-link { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); color: #0a84ff; text-decoration: none; font-size: 12px; }
+.grid-rating { display: flex; align-items: center; gap: 1px; padding: 0 8px; }
+.grid-star { background: none; border: 0; padding: 0 1px; cursor: pointer; font-size: 15px; color: rgba(255,255,255,.2); }
+.grid-star-on { color: #f5b301; }
+.grid-chips { display: flex; align-items: center; gap: 4px; overflow: hidden; text-align: left; cursor: pointer; }
+
+/* Select chips; colors are the CHOICE_COLORS names. */
+.tg-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 10px; font-size: 12px; white-space: nowrap;
+  color: #fff; background: rgba(255,255,255,.15); }
+.tg-chip-blue { background: #1f5fae; } .tg-chip-green { background: #2a7a46; } .tg-chip-yellow { background: #8a6d0b; }
+.tg-chip-orange { background: #a8561a; } .tg-chip-red { background: #a83232; } .tg-chip-purple { background: #6b3fa0; }
+.tg-chip-pink { background: #a03f7a; } .tg-chip-gray { background: #555; }
+.tg-choices { min-width: 180px; padding: 6px; background: #2a2a2c; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; }
+.tg-choices .tb-option { display: flex; align-items: center; gap: 8px; width: 100%; }
+.tg-choices-empty { margin: 6px; color: rgba(255,255,255,.5); font-size: 12px; }
+
+/* "Add field" drawer form */
+.af { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+.af-label { margin-top: 8px; font-weight: 600; font-size: 13px; }
+.af-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.af-error { color: #ff6b6b; font-size: 13px; margin: 0; }
+.af-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.tb-checks { display: flex; flex-direction: column; gap: 4px; }

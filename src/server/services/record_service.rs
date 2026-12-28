@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
+use rusqlite::types::Value;
 use rusqlite::Connection;
 
 use super::{record_query, require_table, view_service};
-use crate::models::{CellValue, FieldType, RecordDto};
+use crate::models::{CellValue, FieldDto, FieldType, RecordDto};
 use crate::server::constants::{MAX_PAGE_SIZE, MAX_TEXT_CHARS};
 use crate::server::repos::{field_repo, record_repo};
 use crate::server::{validate, AppError, AppResult};
@@ -56,16 +57,57 @@ pub fn update_cell(
     let field = field_repo::get(c, field_id)?
         .filter(|f| f.dto.table_id == table_id)
         .ok_or(AppError::NotFound("field"))?;
-    let stored = match (field.dto.field_type, value) {
-        (FieldType::SingleLineText, CellValue::Text(s)) => CellValue::Text(validate::single_line_text(&s)?),
-        (_, CellValue::Null) => CellValue::Null,
-    };
-    let text = match &stored {
-        CellValue::Text(s) if !s.is_empty() => Some(s.as_str()),
-        _ => None,
-    };
-    if record_repo::update_cell(c, &t.db_table_name, record_id, &field.db_field_name, text)? == 0 {
+    let (stored, sql) = normalize(&field.dto, value)?;
+    if record_repo::update_cell(c, &t.db_table_name, record_id, &field.db_field_name, sql)? == 0 {
         return Err(AppError::NotFound("record"));
     }
-    Ok(text.map_or(CellValue::Null, |s| CellValue::Text(s.into())))
+    Ok(stored)
+}
+
+/// The value as stored plus its SQLite form. Empty values are NULL; a type mismatch is rejected.
+fn normalize(f: &FieldDto, value: CellValue) -> AppResult<(CellValue, Value)> {
+    use FieldType::*;
+    let text = |s: String| if s.is_empty() { (CellValue::Null, Value::Null) } else { (CellValue::Text(s.clone()), Value::Text(s)) };
+    Ok(match (f.field_type, value) {
+        (_, CellValue::Null) => (CellValue::Null, Value::Null),
+        (SingleLineText, CellValue::Text(s)) => text(validate::single_line_text(&s)?),
+        (LongText, CellValue::Text(s)) => text(validate::long_text(&s)?),
+        (Email, CellValue::Text(s)) if s.trim().is_empty() => text(String::new()),
+        (Email, CellValue::Text(s)) => text(validate::email(&s)?),
+        (Phone, CellValue::Text(s)) if s.trim().is_empty() => text(String::new()),
+        (Phone, CellValue::Text(s)) => text(validate::phone(&s)?),
+        (Url, CellValue::Text(s)) if s.trim().is_empty() => text(String::new()),
+        (Url, CellValue::Text(s)) => text(validate::url(&s)?),
+        (Number | Currency, CellValue::Number(n)) if n.is_finite() => (CellValue::Number(n), Value::Real(n)),
+        (Rating, CellValue::Number(n)) if n.is_finite() => {
+            let n = n.round().clamp(0.0, f64::from(f.rating_max()));
+            if n == 0.0 { (CellValue::Null, Value::Null) } else { (CellValue::Number(n), Value::Integer(n as i64)) }
+        }
+        (Checkbox, CellValue::Bool(b)) => (CellValue::Bool(b), if b { Value::Integer(1) } else { Value::Null }),
+        (Date, CellValue::Date(s)) if s.trim().is_empty() => (CellValue::Null, Value::Null),
+        (Date, CellValue::Date(s)) => {
+            let s = validate::iso_date(&s)?;
+            (CellValue::Date(s.clone()), Value::Text(s))
+        }
+        (SingleSelect | MultipleSelect, CellValue::Select(ids)) => {
+            let mut keep: Vec<String> = Vec::new();
+            for id in ids {
+                if f.choices().iter().any(|c| c.id == id) && !keep.contains(&id) {
+                    keep.push(id);
+                }
+            }
+            if f.field_type == SingleSelect {
+                keep.truncate(1);
+            }
+            match keep.as_slice() {
+                [] => (CellValue::Null, Value::Null),
+                [one] if f.field_type == SingleSelect => (CellValue::Select(keep.clone()), Value::Text(one.clone())),
+                _ => {
+                    let json = serde_json::to_string(&keep).expect("ids serialize");
+                    (CellValue::Select(keep), Value::Text(json))
+                }
+            }
+        }
+        _ => return Err(AppError::Invalid("That value doesn't fit this field".into())),
+    })
 }

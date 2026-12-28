@@ -45,9 +45,47 @@ pub enum FilterOperator {
     DoesNotContain,
     IsEmpty,
     IsNotEmpty,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    IsBefore,
+    IsAfter,
+    IsOnOrBefore,
+    IsOnOrAfter,
+    IsChecked,
+    IsNotChecked,
+    IsAnyOf,
+    IsNoneOf,
+    HasAnyOf,
+    HasAllOf,
+    HasNoneOf,
 }
 
 impl FilterOperator {
+    const ALL: &'static [FilterOperator] = &[
+        FilterOperator::Is,
+        FilterOperator::IsNot,
+        FilterOperator::Contains,
+        FilterOperator::DoesNotContain,
+        FilterOperator::IsEmpty,
+        FilterOperator::IsNotEmpty,
+        FilterOperator::Gt,
+        FilterOperator::Gte,
+        FilterOperator::Lt,
+        FilterOperator::Lte,
+        FilterOperator::IsBefore,
+        FilterOperator::IsAfter,
+        FilterOperator::IsOnOrBefore,
+        FilterOperator::IsOnOrAfter,
+        FilterOperator::IsChecked,
+        FilterOperator::IsNotChecked,
+        FilterOperator::IsAnyOf,
+        FilterOperator::IsNoneOf,
+        FilterOperator::HasAnyOf,
+        FilterOperator::HasAllOf,
+        FilterOperator::HasNoneOf,
+    ];
     const TEXT: &'static [FilterOperator] = &[
         FilterOperator::Is,
         FilterOperator::IsNot,
@@ -56,11 +94,51 @@ impl FilterOperator {
         FilterOperator::IsEmpty,
         FilterOperator::IsNotEmpty,
     ];
+    const NUMBER: &'static [FilterOperator] = &[
+        FilterOperator::Is,
+        FilterOperator::IsNot,
+        FilterOperator::Gt,
+        FilterOperator::Gte,
+        FilterOperator::Lt,
+        FilterOperator::Lte,
+        FilterOperator::IsEmpty,
+        FilterOperator::IsNotEmpty,
+    ];
+    const DATE: &'static [FilterOperator] = &[
+        FilterOperator::Is,
+        FilterOperator::IsBefore,
+        FilterOperator::IsAfter,
+        FilterOperator::IsOnOrBefore,
+        FilterOperator::IsOnOrAfter,
+        FilterOperator::IsEmpty,
+        FilterOperator::IsNotEmpty,
+    ];
+    const CHECKBOX: &'static [FilterOperator] = &[FilterOperator::IsChecked, FilterOperator::IsNotChecked];
+    const SINGLE_SELECT: &'static [FilterOperator] = &[
+        FilterOperator::Is,
+        FilterOperator::IsNot,
+        FilterOperator::IsAnyOf,
+        FilterOperator::IsNoneOf,
+        FilterOperator::IsEmpty,
+        FilterOperator::IsNotEmpty,
+    ];
+    const MULTI_SELECT: &'static [FilterOperator] = &[
+        FilterOperator::HasAnyOf,
+        FilterOperator::HasAllOf,
+        FilterOperator::HasNoneOf,
+        FilterOperator::IsEmpty,
+        FilterOperator::IsNotEmpty,
+    ];
 
     /// Operators a field type supports. New types add an arm with their own list.
     pub fn for_type(field_type: FieldType) -> &'static [FilterOperator] {
         match field_type {
-            FieldType::SingleLineText => Self::TEXT,
+            t if t.is_text() => Self::TEXT,
+            t if t.is_numeric() => Self::NUMBER,
+            FieldType::Date => Self::DATE,
+            FieldType::Checkbox => Self::CHECKBOX,
+            FieldType::SingleSelect => Self::SINGLE_SELECT,
+            _ => Self::MULTI_SELECT,
         }
     }
 
@@ -72,6 +150,21 @@ impl FilterOperator {
             FilterOperator::DoesNotContain => "does not contain",
             FilterOperator::IsEmpty => "is empty",
             FilterOperator::IsNotEmpty => "is not empty",
+            FilterOperator::Gt => "> greater than",
+            FilterOperator::Gte => "≥ at least",
+            FilterOperator::Lt => "< less than",
+            FilterOperator::Lte => "≤ at most",
+            FilterOperator::IsBefore => "is before",
+            FilterOperator::IsAfter => "is after",
+            FilterOperator::IsOnOrBefore => "is on or before",
+            FilterOperator::IsOnOrAfter => "is on or after",
+            FilterOperator::IsChecked => "is checked",
+            FilterOperator::IsNotChecked => "is not checked",
+            FilterOperator::IsAnyOf => "is any of",
+            FilterOperator::IsNoneOf => "is none of",
+            FilterOperator::HasAnyOf => "has any of",
+            FilterOperator::HasAllOf => "has all of",
+            FilterOperator::HasNoneOf => "has none of",
         }
     }
 
@@ -83,15 +176,45 @@ impl FilterOperator {
             FilterOperator::DoesNotContain => "doesNotContain",
             FilterOperator::IsEmpty => "isEmpty",
             FilterOperator::IsNotEmpty => "isNotEmpty",
+            FilterOperator::Gt => "gt",
+            FilterOperator::Gte => "gte",
+            FilterOperator::Lt => "lt",
+            FilterOperator::Lte => "lte",
+            FilterOperator::IsBefore => "isBefore",
+            FilterOperator::IsAfter => "isAfter",
+            FilterOperator::IsOnOrBefore => "isOnOrBefore",
+            FilterOperator::IsOnOrAfter => "isOnOrAfter",
+            FilterOperator::IsChecked => "isChecked",
+            FilterOperator::IsNotChecked => "isNotChecked",
+            FilterOperator::IsAnyOf => "isAnyOf",
+            FilterOperator::IsNoneOf => "isNoneOf",
+            FilterOperator::HasAnyOf => "hasAnyOf",
+            FilterOperator::HasAllOf => "hasAllOf",
+            FilterOperator::HasNoneOf => "hasNoneOf",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        Self::TEXT.iter().copied().find(|o| o.as_str() == s)
+        Self::ALL.iter().copied().find(|o| o.as_str() == s)
     }
 
     pub fn needs_value(self) -> bool {
-        !matches!(self, FilterOperator::IsEmpty | FilterOperator::IsNotEmpty)
+        !matches!(
+            self,
+            FilterOperator::IsEmpty | FilterOperator::IsNotEmpty | FilterOperator::IsChecked | FilterOperator::IsNotChecked
+        )
+    }
+
+    /// Value is a comma-separated list of choice ids.
+    pub fn takes_many(self) -> bool {
+        matches!(
+            self,
+            FilterOperator::IsAnyOf
+                | FilterOperator::IsNoneOf
+                | FilterOperator::HasAnyOf
+                | FilterOperator::HasAllOf
+                | FilterOperator::HasNoneOf
+        )
     }
 }
 
@@ -178,11 +301,14 @@ impl SortOrder {
         }
     }
 
-    /// How the direction reads for a field type (text sorts alphabetically).
+    /// How the direction reads for a field type.
     pub fn label(self, field_type: FieldType) -> &'static str {
-        match (field_type, self) {
-            (FieldType::SingleLineText, SortOrder::Asc) => "A → Z",
-            (FieldType::SingleLineText, SortOrder::Desc) => "Z → A",
+        let asc = self == SortOrder::Asc;
+        match field_type {
+            t if t.is_numeric() => if asc { "1 → 9" } else { "9 → 1" },
+            FieldType::Date => if asc { "oldest → newest" } else { "newest → oldest" },
+            FieldType::Checkbox => if asc { "unchecked → checked" } else { "checked → unchecked" },
+            _ => if asc { "A → Z" } else { "Z → A" },
         }
     }
 }

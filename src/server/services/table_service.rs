@@ -29,7 +29,7 @@ pub fn create_table(
     let tx = c.transaction()?;
     table_repo::insert(&tx, &id, base_id, &name, &db_table_name)?;
     record_repo::create_table(&tx, &db_table_name)?;
-    add_field(&tx, &id, &db_table_name, PRIMARY_FIELD_NAME, FieldType::SingleLineText, true)?;
+    add_field(&tx, &id, &db_table_name, PRIMARY_FIELD_NAME, FieldType::SingleLineText, None, true)?;
     let order = order::between(node_repo::max_order(&tx, base_id, parent_id)?, None);
     node_repo::insert(&tx, base_id, parent_id, node_repo::TABLE, &id, order)?;
     view_repo::insert_default(&tx, &id)?;

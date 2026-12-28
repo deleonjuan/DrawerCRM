@@ -1,0 +1,164 @@
+use dioxus::prelude::*;
+
+use crate::components::button::{Button, ButtonVariant};
+use crate::models::{Choice, FieldDto, FieldOptions, FieldType, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
+use crate::modules::layout::use_drawer;
+use crate::modules::tables::helpers::{field_type_glyph, field_type_label};
+use crate::modules::tables::queries::create_field;
+
+/// Body of the "Add field" drawer: name, type and that type's options. Save creates the column.
+#[component]
+pub fn AddFieldForm(table_id: String, on_created: Callback<FieldDto>) -> Element {
+    let drawer = use_drawer();
+    let mut name = use_signal(String::new);
+    let mut ft = use_signal(|| FieldType::SingleLineText);
+    let mut precision = use_signal(|| 0u8);
+    let mut percent = use_signal(|| false);
+    let mut symbol = use_signal(|| "$".to_string());
+    let mut include_time = use_signal(|| false);
+    let mut max = use_signal(|| 5u8);
+    let mut choices = use_signal(Vec::<String>::new);
+    let mut error = use_signal(|| None::<String>);
+    let mut busy = use_signal(|| false);
+
+    let save = move |_| {
+        let t = ft();
+        let options = match t {
+            FieldType::Number => Some(FieldOptions::Number { precision: precision(), percent: percent() }),
+            FieldType::Currency => Some(FieldOptions::Currency { symbol: symbol(), precision: precision() }),
+            FieldType::Date => Some(FieldOptions::Date { include_time: include_time() }),
+            FieldType::Rating => Some(FieldOptions::Rating { max: max() }),
+            FieldType::SingleSelect | FieldType::MultipleSelect => Some(FieldOptions::Select {
+                choices: choices()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| Choice { id: String::new(), name, color: CHOICE_COLORS[i % CHOICE_COLORS.len()].into() })
+                    .collect(),
+            }),
+            _ => None,
+        };
+        let n = name().trim().to_string();
+        let table_id = table_id.clone();
+        busy.set(true);
+        spawn(async move {
+            match create_field(table_id, (!n.is_empty()).then_some(n), t, options).await {
+                Ok(f) => {
+                    on_created.call(f);
+                    drawer.close();
+                }
+                Err(e) => {
+                    error.set(Some(e.to_string()));
+                    busy.set(false);
+                }
+            }
+        });
+    };
+
+    rsx! {
+        div { class: "af",
+            label { class: "af-label", "Name" }
+            input {
+                class: "tb-input",
+                placeholder: "Field name (optional)",
+                value: "{name}",
+                oninput: move |e| name.set(e.value()),
+            }
+
+            label { class: "af-label", "Type" }
+            select {
+                class: "tb-select",
+                aria_label: "Type",
+                onchange: move |e| {
+                    if let Some(t) = FieldType::parse(&e.value()) {
+                        ft.set(t);
+                        precision.set(if t == FieldType::Currency { 2 } else { 0 });
+                    }
+                },
+                for t in FieldType::ALL {
+                    option { key: "{t.as_str()}", value: t.as_str(), selected: t == ft(),
+                        "{field_type_glyph(t)}  {field_type_label(t)}"
+                    }
+                }
+            }
+
+            if matches!(ft(), FieldType::Number | FieldType::Currency) {
+                label { class: "af-label", "Decimal places" }
+                input {
+                    class: "tb-input",
+                    r#type: "number",
+                    min: "0",
+                    max: "{MAX_PRECISION}",
+                    value: "{precision}",
+                    oninput: move |e| precision.set(e.value().parse().unwrap_or(0)),
+                }
+            }
+            if ft() == FieldType::Number {
+                label { class: "af-check",
+                    input { r#type: "checkbox", checked: percent(), onchange: move |e| percent.set(e.checked()) }
+                    "Show as percent"
+                }
+            }
+            if ft() == FieldType::Currency {
+                label { class: "af-label", "Symbol" }
+                input {
+                    class: "tb-input",
+                    maxlength: "5",
+                    value: "{symbol}",
+                    oninput: move |e| symbol.set(e.value()),
+                }
+            }
+            if ft() == FieldType::Date {
+                label { class: "af-check",
+                    input { r#type: "checkbox", checked: include_time(), onchange: move |e| include_time.set(e.checked()) }
+                    "Include time"
+                }
+            }
+            if ft() == FieldType::Rating {
+                label { class: "af-label", "Maximum" }
+                input {
+                    class: "tb-input",
+                    r#type: "number",
+                    min: "1",
+                    max: "{MAX_RATING}",
+                    value: "{max}",
+                    oninput: move |e| max.set(e.value().parse().unwrap_or(5)),
+                }
+            }
+            if ft().is_select() {
+                label { class: "af-label", "Choices" }
+                for (i, c) in choices().into_iter().enumerate() {
+                    div { key: "{i}", class: "tb-condition",
+                        span { class: "tg-chip tg-chip-{CHOICE_COLORS[i % CHOICE_COLORS.len()]}", "●" }
+                        input {
+                            class: "tb-input tb-grow",
+                            placeholder: "Choice name",
+                            value: "{c}",
+                            oninput: move |e| choices.write()[i] = e.value(),
+                        }
+                        button {
+                            class: "tb-icon-btn",
+                            aria_label: "Remove choice",
+                            onclick: move |_| {
+                                choices.write().remove(i);
+                            },
+                            icons::Trash2 { class: "tb-svg".to_string() }
+                        }
+                    }
+                }
+                Button {
+                    variant: ButtonVariant::Outline,
+                    onclick: move |_| choices.write().push(String::new()),
+                    "Add choice"
+                }
+            }
+
+            if let Some(e) = error() {
+                p { class: "af-error", role: "alert", "{e}" }
+            }
+            div { class: "af-actions",
+                Button { variant: ButtonVariant::Ghost, onclick: move |_| drawer.close(), "Cancel" }
+                Button { disabled: busy(), onclick: save, "Save" }
+            }
+        }
+    }
+}

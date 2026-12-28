@@ -1,8 +1,9 @@
 use rusqlite::Connection;
 
 use super::{order, require_table};
-use crate::models::{FieldDto, FieldType};
-use crate::server::constants::DEFAULT_FIELD_PREFIX;
+use crate::models::{FieldDto, FieldOptions, FieldType, MAX_PRECISION, MAX_RATING};
+use crate::server::constants::{CHOICE_ID_PREFIX, DEFAULT_FIELD_PREFIX, MAX_CHOICES, MAX_NAME_CHARS};
+use crate::server::ids::new_id;
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::record_repo;
 use crate::server::{validate, AppError, AppResult};
@@ -14,22 +15,82 @@ pub(super) fn add_field(
     db_table_name: &str,
     name: &str,
     field_type: FieldType,
+    options: Option<FieldOptions>,
     is_primary: bool,
 ) -> AppResult<FieldRow> {
     let order = order::between(field_repo::max_order(c, table_id)?, None);
-    let row = field_repo::insert(c, table_id, name, field_type, is_primary, order)?;
+    let row = field_repo::insert(c, table_id, name, field_type, options, is_primary, order)?;
     record_repo::add_column(c, db_table_name, &row.db_field_name, field_type.db_field_type())?;
     Ok(row)
 }
 
-pub fn create_field(c: &mut Connection, table_id: &str, name: Option<String>, field_type: FieldType) -> AppResult<FieldDto> {
+/// Checks `options` fit the type (defaults when none), assigns ids to new choices.
+fn clean_options(field_type: FieldType, options: Option<FieldOptions>) -> AppResult<Option<FieldOptions>> {
+    let bad = || AppError::Invalid("Those options don't fit this field type".into());
+    let Some(options) = options.or_else(|| FieldOptions::default_for(field_type)) else { return Ok(None) };
+    let precision_ok = |p: u8| {
+        (p <= MAX_PRECISION).then_some(()).ok_or_else(|| AppError::Invalid(format!("Precision can be 0 to {MAX_PRECISION}")))
+    };
+    Ok(Some(match (field_type, options) {
+        (FieldType::Number, o @ FieldOptions::Number { precision, .. }) => {
+            precision_ok(precision)?;
+            o
+        }
+        (FieldType::Currency, FieldOptions::Currency { symbol, precision }) => {
+            precision_ok(precision)?;
+            let symbol = symbol.trim().to_string();
+            if symbol.is_empty() || symbol.chars().count() > 5 || symbol.chars().any(char::is_control) {
+                return Err(AppError::Invalid("Currency symbol must be 1 to 5 characters".into()));
+            }
+            FieldOptions::Currency { symbol, precision }
+        }
+        (FieldType::Date, o @ FieldOptions::Date { .. }) => o,
+        (FieldType::Rating, o @ FieldOptions::Rating { max }) => {
+            if !(1..=MAX_RATING).contains(&max) {
+                return Err(AppError::Invalid(format!("Rating can go up to 1 to {MAX_RATING}")));
+            }
+            o
+        }
+        (FieldType::SingleSelect | FieldType::MultipleSelect, FieldOptions::Select { mut choices }) => {
+            if choices.len() > MAX_CHOICES {
+                return Err(AppError::Invalid(format!("At most {MAX_CHOICES} choices")));
+            }
+            let mut seen = std::collections::HashSet::new();
+            for ch in &mut choices {
+                ch.name = ch.name.trim().to_string();
+                if ch.name.is_empty() || ch.name.chars().count() > MAX_NAME_CHARS || ch.name.chars().any(char::is_control) {
+                    return Err(AppError::Invalid("Choice names can't be empty".into()));
+                }
+                if ch.id.is_empty() {
+                    ch.id = new_id(CHOICE_ID_PREFIX);
+                }
+                // Ids and colors end up in SQL text and CSS class names.
+                let safe = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !safe(&ch.id) || !safe(&ch.color) || !seen.insert(ch.id.clone()) {
+                    return Err(AppError::Invalid("Choices need unique ids".into()));
+                }
+            }
+            FieldOptions::Select { choices }
+        }
+        _ => return Err(bad()),
+    }))
+}
+
+pub fn create_field(
+    c: &mut Connection,
+    table_id: &str,
+    name: Option<String>,
+    field_type: FieldType,
+    options: Option<FieldOptions>,
+) -> AppResult<FieldDto> {
     let table = require_table(c, table_id)?;
     let name = match name {
         Some(n) => validate::name(&n)?,
         None => format!("{DEFAULT_FIELD_PREFIX} {}", field_repo::count(c, table_id)? + 1),
     };
+    let options = clean_options(field_type, options)?;
     let tx = c.transaction()?;
-    let row = add_field(&tx, table_id, &table.db_table_name, &name, field_type, false)?;
+    let row = add_field(&tx, table_id, &table.db_table_name, &name, field_type, options, false)?;
     tx.commit()?;
     Ok(row.dto)
 }

@@ -17,3 +17,6 @@ pub const VIEW_TYPE_GRID: &str = "grid";
 pub const MAX_FILTER_DEPTH: usize = 2;
 pub const MAX_FILTER_CONDITIONS: usize = 50;
 pub const MAX_SORTS: usize = 10;
+pub const MAX_LONG_TEXT_CHARS: usize = 100_000;
+pub const MAX_CHOICES: usize = 100;
+pub const CHOICE_ID_PREFIX: &str = "cho";

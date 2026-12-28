@@ -33,7 +33,7 @@ fn new_table_has_meta_primary_field_rows_and_node() {
 fn cells_round_trip_and_field_rename_keeps_data() {
     let (mut c, base) = setup();
     let t = table_service::create_table(&mut c, &base, None, None).unwrap();
-    let f = field_service::create_field(&mut c, &t.id, None, FieldType::SingleLineText).unwrap();
+    let f = field_service::create_field(&mut c, &t.id, None, FieldType::SingleLineText, None).unwrap();
     assert_eq!(f.name, "Field 2");
     let rec = record_service::list_records(&c, &t.id, 0, 100, None).unwrap().remove(0);
 
@@ -136,7 +136,7 @@ mod views {
         let (mut c, base) = setup();
         let t = table_service::create_table(&mut c, &base, None, None).unwrap();
         let name = t.fields[0].id.clone();
-        let tag = field_service::create_field(&mut c, &t.id, Some("Tag".into()), FieldType::SingleLineText).unwrap().id;
+        let tag = field_service::create_field(&mut c, &t.id, Some("Tag".into()), FieldType::SingleLineText, None).unwrap().id;
         record_service::create_record(&c, &t.id).unwrap(); // 4th row
         let recs = record_service::list_records(&c, &t.id, 0, 10, None).unwrap();
         let data = [(Some("Banana"), Some("x")), (Some("apple"), Some("y")), (Some("Cherry"), None), (None, Some("x"))];
@@ -346,5 +346,162 @@ mod spaces_and_bases {
         assert_eq!(base_service::rename_base(&c, &b1.id, "Pacientes").unwrap().name, "Pacientes");
         assert!(base_service::create_base(&c, "spcMissing", None).is_err());
         assert!(base_service::open_base(&mut c, "bseMissing").is_err());
+    }
+}
+
+mod field_types {
+    use super::setup;
+    use crate::models::{
+        CellValue as V, Choice, Conjunction, FieldDto, FieldOptions, FieldType, FilterCondition, FilterGroup, FilterItem,
+        FilterOperator, SortItem, SortOrder,
+    };
+    use crate::server::services::{field_service, record_service, table_service, view_service};
+    use rusqlite::Connection;
+
+    fn table_with(
+        ft: FieldType,
+        options: Option<FieldOptions>,
+    ) -> (Connection, String, String, FieldDto, Vec<String>) {
+        let (mut c, base) = setup();
+        let t = table_service::create_table(&mut c, &base, None, None).unwrap();
+        let f = field_service::create_field(&mut c, &t.id, None, ft, options).unwrap();
+        let view = view_service::default_view(&c, &t.id).unwrap().id;
+        let recs = record_service::list_records(&c, &t.id, 0, 10, None).unwrap().into_iter().map(|r| r.id).collect();
+        (c, t.id, view, f, recs)
+    }
+
+    fn set(c: &Connection, t: &str, recs: &[String], f: &FieldDto, vals: Vec<V>) {
+        for (r, v) in recs.iter().zip(vals) {
+            record_service::update_cell(c, t, r, &f.id, v).unwrap();
+        }
+    }
+
+    fn col(c: &Connection, t: &str, f: &FieldDto) -> Vec<V> {
+        record_service::list_records(c, t, 0, 10, None).unwrap().iter().map(|r| r.cells[&f.id].clone()).collect()
+    }
+
+    fn filter(c: &Connection, view: &str, f: &FieldDto, op: FilterOperator, v: Option<&str>) {
+        let cond = FilterCondition { field_id: f.id.clone(), operator: op, value: v.map(Into::into) };
+        let g = FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] };
+        view_service::set_filter(c, view, Some(g)).unwrap();
+    }
+
+    fn sort(c: &Connection, view: &str, f: &FieldDto, order: SortOrder) {
+        view_service::set_sort(c, view, vec![SortItem { field_id: f.id.clone(), order }]).unwrap();
+    }
+
+    #[test]
+    fn number_round_trip_filter_sort() {
+        let (c, t, v, f, r) = table_with(FieldType::Number, None);
+        set(&c, &t, &r, &f, vec![V::Number(10.0), V::Number(2.5), V::Null]);
+        assert_eq!(col(&c, &t, &f), [V::Number(10.0), V::Number(2.5), V::Null]);
+        assert!(record_service::update_cell(&c, &t, &r[0], &f.id, V::Text("1".into())).is_err());
+        assert!(record_service::update_cell(&c, &t, &r[0], &f.id, V::Number(f64::NAN)).is_err());
+        filter(&c, &v, &f, FilterOperator::Gt, Some("3"));
+        assert_eq!(col(&c, &t, &f), [V::Number(10.0)]);
+        filter(&c, &v, &f, FilterOperator::Lte, Some("2.5"));
+        assert_eq!(col(&c, &t, &f), [V::Number(2.5)]);
+        filter(&c, &v, &f, FilterOperator::Gt, Some("abc")); // unreadable value: ignored
+        assert_eq!(col(&c, &t, &f).len(), 3);
+        view_service::set_filter(&c, &v, None).unwrap();
+        sort(&c, &v, &f, SortOrder::Desc);
+        assert_eq!(col(&c, &t, &f), [V::Number(10.0), V::Number(2.5), V::Null]);
+        assert_eq!(f.format_number(1.5), "2"); // precision 0
+        assert!(FieldOptions::default_for(FieldType::Number).is_some());
+    }
+
+    #[test]
+    fn options_validated() {
+        let (mut c, base) = setup();
+        let t = table_service::create_table(&mut c, &base, None, None).unwrap();
+        let mut mk = |ft, o| field_service::create_field(&mut c, &t.id, None, ft, o);
+        assert!(mk(FieldType::Number, Some(FieldOptions::Number { precision: 9, percent: false })).is_err());
+        assert!(mk(FieldType::Rating, Some(FieldOptions::Rating { max: 11 })).is_err());
+        assert!(mk(FieldType::SingleLineText, Some(FieldOptions::Rating { max: 5 })).is_err());
+        let ch = |id: &str, name: &str| Choice { id: id.into(), name: name.into(), color: "blue".into() };
+        assert!(mk(FieldType::SingleSelect, Some(FieldOptions::Select { choices: vec![ch("", " ")] })).is_err());
+        assert!(mk(FieldType::SingleSelect, Some(FieldOptions::Select { choices: vec![ch("a", "A"), ch("a", "B")] })).is_err());
+        assert!(mk(FieldType::SingleSelect, Some(FieldOptions::Select { choices: vec![ch("a'", "A")] })).is_err());
+        let ok = mk(FieldType::SingleSelect, Some(FieldOptions::Select { choices: vec![ch("", "A")] })).unwrap();
+        assert!(!ok.choices()[0].id.is_empty());
+        assert_eq!(mk(FieldType::Currency, None).unwrap().options, FieldOptions::default_for(FieldType::Currency));
+    }
+
+    #[test]
+    fn rating_checkbox_date() {
+        let (c, t, v, f, r) = table_with(FieldType::Rating, Some(FieldOptions::Rating { max: 5 }));
+        set(&c, &t, &r, &f, vec![V::Number(9.0), V::Number(2.0), V::Number(0.0)]);
+        assert_eq!(col(&c, &t, &f), [V::Number(5.0), V::Number(2.0), V::Null]); // clamped; 0 clears
+        filter(&c, &v, &f, FilterOperator::Gte, Some("3"));
+        assert_eq!(col(&c, &t, &f), [V::Number(5.0)]);
+
+        let (c, t, v, f, r) = table_with(FieldType::Checkbox, None);
+        set(&c, &t, &r, &f, vec![V::Bool(true), V::Bool(false), V::Bool(true)]);
+        assert_eq!(col(&c, &t, &f), [V::Bool(true), V::Null, V::Bool(true)]);
+        filter(&c, &v, &f, FilterOperator::IsChecked, None);
+        assert_eq!(col(&c, &t, &f).len(), 2);
+        filter(&c, &v, &f, FilterOperator::IsNotChecked, None);
+        assert_eq!(col(&c, &t, &f).len(), 1);
+
+        let (c, t, v, f, r) = table_with(FieldType::Date, None);
+        set(&c, &t, &r, &f, vec![V::Date("2024-03-01".into()), V::Date("2024-01-15T10:00".into()), V::Null]);
+        assert!(record_service::update_cell(&c, &t, &r[2], &f.id, V::Date("2024-02-30".into())).is_err());
+        filter(&c, &v, &f, FilterOperator::IsBefore, Some("2024-02-01"));
+        assert_eq!(col(&c, &t, &f), [V::Date("2024-01-15T10:00".into())]);
+        filter(&c, &v, &f, FilterOperator::IsOnOrAfter, Some("2024-03-01"));
+        assert_eq!(col(&c, &t, &f), [V::Date("2024-03-01".into())]);
+        view_service::set_filter(&c, &v, None).unwrap();
+        sort(&c, &v, &f, SortOrder::Asc);
+        assert_eq!(col(&c, &t, &f)[1], V::Date("2024-01-15T10:00".into()));
+    }
+
+    #[test]
+    fn text_like_validation() {
+        for (ft, good, bad) in [
+            (FieldType::Email, "a@b.co", "nope"),
+            (FieldType::Phone, "+1 555 123", "abc"),
+            (FieldType::Url, "https://x.io", "ftp://x"),
+        ] {
+            let (c, t, _, f, r) = table_with(ft, None);
+            assert_eq!(record_service::update_cell(&c, &t, &r[0], &f.id, V::Text(good.into())).unwrap(), V::Text(good.into()));
+            assert!(record_service::update_cell(&c, &t, &r[0], &f.id, V::Text(bad.into())).is_err());
+        }
+        let (c, t, _, f, r) = table_with(FieldType::LongText, None);
+        let v = record_service::update_cell(&c, &t, &r[0], &f.id, V::Text("a\nb".into())).unwrap();
+        assert_eq!(v, V::Text("a\nb".into()));
+    }
+
+    #[test]
+    fn selects() {
+        let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "green".into() };
+        let opts = Some(FieldOptions::Select { choices: vec![ch("A"), ch("B"), ch("C")] });
+
+        let (c, t, v, f, r) = table_with(FieldType::SingleSelect, opts.clone());
+        let id: Vec<String> = f.choices().iter().map(|c| c.id.clone()).collect();
+        set(&c, &t, &r, &f, vec![V::Select(vec![id[2].clone()]), V::Select(vec![id[0].clone(), id[1].clone()]), V::Select(vec!["zzz".into()])]);
+        assert_eq!(col(&c, &t, &f), [V::Select(vec![id[2].clone()]), V::Select(vec![id[0].clone()]), V::Null]);
+        sort(&c, &v, &f, SortOrder::Asc); // by choice order, empty first
+        assert_eq!(col(&c, &t, &f), [V::Null, V::Select(vec![id[0].clone()]), V::Select(vec![id[2].clone()])]);
+        filter(&c, &v, &f, FilterOperator::IsAnyOf, Some(&format!("{},{}", id[0], id[1])));
+        assert_eq!(col(&c, &t, &f), [V::Select(vec![id[0].clone()])]);
+        filter(&c, &v, &f, FilterOperator::IsNot, Some(&id[0]));
+        assert_eq!(col(&c, &t, &f).len(), 2);
+
+        let (c, t, v, f, r) = table_with(FieldType::MultipleSelect, opts);
+        let id: Vec<String> = f.choices().iter().map(|c| c.id.clone()).collect();
+        let s = |ix: &[usize]| V::Select(ix.iter().map(|&i| id[i].clone()).collect());
+        set(&c, &t, &r, &f, vec![s(&[0, 1, 0]), s(&[1, 2]), V::Null]);
+        assert_eq!(col(&c, &t, &f), [s(&[0, 1]), s(&[1, 2]), V::Null]); // deduped
+        let ids = |ix: &[usize]| ix.iter().map(|&i| id[i].as_str()).collect::<Vec<_>>().join(",");
+        filter(&c, &v, &f, FilterOperator::HasAnyOf, Some(&ids(&[0, 2])));
+        assert_eq!(col(&c, &t, &f), [s(&[0, 1]), s(&[1, 2])]);
+        filter(&c, &v, &f, FilterOperator::HasAllOf, Some(&ids(&[1, 2])));
+        assert_eq!(col(&c, &t, &f), [s(&[1, 2])]);
+        filter(&c, &v, &f, FilterOperator::HasNoneOf, Some(&ids(&[0])));
+        assert_eq!(col(&c, &t, &f), [s(&[1, 2]), V::Null]);
+        assert!(view_service::set_filter(&c, &v, Some(FilterGroup {
+            conjunction: Conjunction::And,
+            items: vec![FilterItem::Condition(FilterCondition { field_id: f.id.clone(), operator: FilterOperator::Contains, value: Some("x".into()) })],
+        })).is_err());
     }
 }

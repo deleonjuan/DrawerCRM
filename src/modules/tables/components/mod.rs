@@ -2,8 +2,11 @@ mod add_column;
 mod add_row;
 mod cell;
 mod column_header;
+mod add_field_form;
 mod grid;
+mod select_cell;
 mod text_cell;
+mod toggle_cells;
 mod header_actions;
 
 pub use grid::Grid;

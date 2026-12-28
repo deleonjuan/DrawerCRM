@@ -6,12 +6,34 @@ use crate::modules::tables::constants::{ADD_COL_PX, FIELD_COL_PX, INDEX_COL_PX};
 pub fn field_type_glyph(field_type: FieldType) -> &'static str {
     match field_type {
         FieldType::SingleLineText => "A",
+        FieldType::LongText => "¶",
+        FieldType::Number => "#",
+        FieldType::Currency => "$",
+        FieldType::Checkbox => "✓",
+        FieldType::Date => "◷",
+        FieldType::SingleSelect => "◉",
+        FieldType::MultipleSelect => "☰",
+        FieldType::Rating => "★",
+        FieldType::Email => "@",
+        FieldType::Phone => "☎",
+        FieldType::Url => "↗",
     }
 }
 
 pub fn field_type_label(field_type: FieldType) -> &'static str {
     match field_type {
         FieldType::SingleLineText => "Single line text",
+        FieldType::LongText => "Long text",
+        FieldType::Number => "Number",
+        FieldType::Currency => "Currency",
+        FieldType::Checkbox => "Checkbox",
+        FieldType::Date => "Date",
+        FieldType::SingleSelect => "Single select",
+        FieldType::MultipleSelect => "Multiple select",
+        FieldType::Rating => "Rating",
+        FieldType::Email => "Email",
+        FieldType::Phone => "Phone",
+        FieldType::Url => "URL",
     }
 }
 

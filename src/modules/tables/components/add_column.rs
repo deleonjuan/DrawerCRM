@@ -1,15 +1,18 @@
 use dioxus::prelude::*;
 
+use super::add_field_form::AddFieldForm;
 use crate::components::button::{Button, ButtonSize, ButtonVariant};
-use crate::models::FieldType;
+use crate::modules::layout::use_drawer;
 use crate::modules::tables::constants::ADD_COLUMN_LABEL;
 use crate::modules::tables::hooks::use_table_state;
-use crate::modules::tables::queries::create_field;
 
-/// Adds a text column. Other types get a picker here once they exist.
+/// "+" in the header: opens the "Add field" drawer (name, type and the type's options).
 #[component]
 pub fn AddColumn(table_id: String) -> Element {
     let state = use_table_state();
+    let drawer = use_drawer();
+    // Runs in this component's scope, which outlives the drawer's own components.
+    let on_created = use_callback(move |f| state.push_field(f));
 
     rsx! {
         Button {
@@ -18,13 +21,7 @@ pub fn AddColumn(table_id: String) -> Element {
             title: "Add column",
             "aria-label": "Add column",
             onclick: move |_| {
-                let table_id = table_id.clone();
-                async move {
-                    match create_field(table_id, None, FieldType::SingleLineText).await {
-                        Ok(f) => state.push_field(f),
-                        Err(e) => state.report(e),
-                    }
-                }
+                drawer.open("Add field", None, rsx! { AddFieldForm { table_id: table_id.clone(), on_created } });
             },
             "{ADD_COLUMN_LABEL}"
         }
