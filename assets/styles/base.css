@@ -1,0 +1,36 @@
+/* Native controls (selects, scrollbars) render dark. */
+:root { color-scheme: dark; }
+html, body { margin: 0; height: 100%; background: transparent; color: #fff;
+  font-family: -apple-system, 'SF Pro Text', 'Segoe UI', sans-serif; font-size: 15px; user-select: none; }
+.page-container { padding: 24px 20px; }
+
+/* Switch (src/components/ui/switch.rs): Rust/UI's look, in plain CSS. */
+.ui-switch { display: inline-flex; align-items: center; flex: none; width: 36px; height: 20px; padding: 2px;
+  box-sizing: border-box; border: 0; border-radius: 999px; background: rgba(255,255,255,.18); cursor: default;
+  transition: background-color .15s; }
+.ui-switch[data-state="checked"] { background: #e5e5e7; }
+.ui-switch:disabled { opacity: .45; }
+.ui-switch:focus-visible { outline: 2px solid #0a84ff; outline-offset: 2px; }
+.ui-switch-thumb { width: 16px; height: 16px; border-radius: 50%; background: #a1a1a6;
+  box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: transform .15s; }
+.ui-switch-thumb[data-state="checked"] { transform: translateX(16px); background: #2a2a2c; }
+
+/* Icon button + button group (src/components/icon_button.rs, button_group.rs). */
+.icon-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 38px; height: 38px; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.1);
+  background: rgba(255,255,255,.06); color: rgba(255,255,255,.85); cursor: default; transition: background .12s; }
+.icon-btn:hover { background: rgba(255,255,255,.12); }
+.icon-btn:focus-visible { outline: 2px solid #0a84ff; outline-offset: 2px; }
+.icon-btn.active { color: #4da3ff; background: rgba(10,132,255,.16); }
+.icon-btn-svg { display: inline-flex; width: 19px; height: 19px; }
+.icon-svg { width: 100%; height: 100%; }
+.icon-btn-badge { position: absolute; top: 1px; right: 1px; min-width: 15px; height: 15px; padding: 0 4px;
+  box-sizing: border-box; border-radius: 8px; background: #0a84ff; color: #fff; font-size: 10px; font-weight: 600;
+  line-height: 15px; text-align: center; }
+/* Same padding on every side, so the end buttons' circles sit concentric in the pill's rounded ends:
+   38px pill − 2×1px border − 2×2px padding = 32px buttons (radius 16 inside radius 19). */
+.btn-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; height: 38px; box-sizing: border-box;
+  border-radius: 19px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.06); }
+.btn-group .icon-btn { border: 0; background: none; width: 32px; height: 32px; }
+.btn-group .icon-btn:hover { background: rgba(255,255,255,.1); }
+.btn-group .icon-btn.active { background: rgba(10,132,255,.16); }

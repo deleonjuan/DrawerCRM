@@ -1,0 +1,29 @@
+[package]
+name = "dioxus_app"
+version = "0.1.0"
+authors = ["Juan Alberto Leon <juanalberto_leon@apple.com>"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+dioxus = { version = "0.7.1", features = ["router", "fullstack"] }
+dioxus-primitives = { git = "https://github.com/DioxusLabs/components", rev = "refs/heads/v0.7", version = "0.0.1", default-features = false }
+dirs = { version = "6", optional = true }
+icons = { version = "0.19", features = ["dioxus"] }
+rand = { version = "0.9", optional = true }
+rusqlite = { version = "0.44.0", features = ["bundled"], optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", optional = true }
+tokio = { version = "1.55.0", features = ["rt"], optional = true }
+tw_merge = "0.1"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+window-vibrancy = "0.6"
+
+[features]
+default = ["desktop"]
+web = ["dioxus/web"]
+desktop = ["dioxus/desktop"]
+mobile = ["dioxus/mobile"]
+server = ["dioxus/server", "dep:rusqlite", "dep:rand", "dep:dirs", "dep:tokio", "dep:serde_json"]

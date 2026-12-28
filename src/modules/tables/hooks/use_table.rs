@@ -1,0 +1,198 @@
+use dioxus::core::{current_scope_id, Runtime, ScopeId};
+use dioxus::prelude::*;
+
+use crate::models::{CellValue, FieldDto, FilterGroup, RecordDto, SortItem, TableDto, ViewDto};
+use crate::modules::tables::constants::PAGE_SIZE;
+use crate::utils::save_queue::{use_save_queue, SaveQueue};
+use crate::modules::tables::queries::{
+    get_table, get_view, list_records, set_fields_hidden, set_view_filter, set_view_sort,
+};
+
+#[derive(Clone, PartialEq)]
+pub struct TableData {
+    pub table: TableDto,
+    pub view: ViewDto,
+    /// Already filtered and sorted by the server, as the view says.
+    pub records: Vec<RecordDto>,
+}
+
+impl TableData {
+    /// Columns the grid shows: every field the view doesn't hide (the primary is never hidden).
+    pub fn visible_fields(&self) -> Vec<FieldDto> {
+        self.table.fields.iter().filter(|f| f.is_primary || !self.view.is_hidden(&f.id)).cloned().collect()
+    }
+}
+
+/// The open table, kept locally so edits show at once; each edit is saved through a server fn
+/// and only applied here once the server accepted it.
+#[derive(Clone, Copy)]
+pub struct TableState {
+    pub data: Signal<Option<TableData>>,
+    pub error: Signal<Option<String>>,
+    /// Header search text; not saved (like Teable's search).
+    pub search: Signal<String>,
+    /// Bumped per reload so only the latest reload's rows are applied (fast typing in search).
+    reload_seq: Signal<u64>,
+    /// Filter and sort replace the whole setting, so they're saved in order, newest wins.
+    filter_saves: SaveQueue<Option<FilterGroup>>,
+    sort_saves: SaveQueue<Vec<SortItem>>,
+    /// The table page's scope: background work runs here, so it isn't cancelled when the
+    /// component that started it (a row, a menu item) unmounts.
+    owner: ScopeId,
+}
+
+/// Loads `table_id` and provides the state to the grid and header. The page is keyed by table
+/// id, so a different table gets a fresh state.
+pub fn use_table(table_id: String) -> TableState {
+    let mut data = use_signal(|| None);
+    let mut error = use_signal(|| None);
+    let loaded = use_resource(move || {
+        let table_id = table_id.clone();
+        async move {
+            let table = get_table(table_id.clone()).await?;
+            let view = get_view(table_id.clone()).await?;
+            let records = list_records(table_id, 0, PAGE_SIZE, None).await?;
+            Ok::<_, ServerFnError>(TableData { table, view, records })
+        }
+    });
+    use_effect(move || match &*loaded.read() {
+        Some(Ok(d)) => {
+            data.set(Some(d.clone()));
+            error.set(None);
+        }
+        Some(Err(e)) => error.set(Some(e.to_string())),
+        None => {}
+    });
+    let search = use_signal(String::new);
+    let reload_seq = use_signal(|| 0);
+    let filter_saves = use_save_queue();
+    let sort_saves = use_save_queue();
+    let owner = current_scope_id();
+    use_context_provider(|| TableState { data, error, search, reload_seq, filter_saves, sort_saves, owner })
+}
+
+pub fn use_table_state() -> TableState {
+    use_context::<TableState>()
+}
+
+impl TableState {
+    pub fn report(mut self, e: ServerFnError) {
+        self.error.set(Some(e.to_string()));
+    }
+
+    pub fn clear_error(mut self) {
+        self.error.set(None);
+    }
+
+    fn view_id(&self) -> Option<String> {
+        self.data.peek().as_ref().map(|d| d.view.id.clone())
+    }
+
+    fn table_id(&self) -> Option<String> {
+        self.data.peek().as_ref().map(|d| d.table.id.clone())
+    }
+
+    /// Store the saved view and, when `refetch`, reload the rows it selects.
+    async fn apply_view(mut self, result: Result<ViewDto, ServerFnError>, refetch: bool) {
+        let view = match result {
+            Ok(v) => v,
+            Err(e) => return self.report(e),
+        };
+        if let Some(d) = self.data.write().as_mut() {
+            d.view = view;
+        }
+        if refetch {
+            self.reload_records().await;
+        }
+    }
+
+    /// Fetch the rows again for the current view and search.
+    async fn reload_records(mut self) {
+        let Some(table_id) = self.table_id() else { return };
+        let seq = *self.reload_seq.peek() + 1;
+        self.reload_seq.set(seq);
+        let q = self.search.peek().trim().to_string();
+        let result = list_records(table_id, 0, PAGE_SIZE, (!q.is_empty()).then_some(q)).await;
+        if *self.reload_seq.peek() != seq {
+            return; // a newer reload started while this one ran
+        }
+        match result {
+            Ok(records) => {
+                if let Some(d) = self.data.write().as_mut() {
+                    d.records = records;
+                }
+            }
+            Err(e) => self.report(e),
+        }
+    }
+
+    pub fn set_search(mut self, text: String) {
+        if *self.search.peek() == text {
+            return;
+        }
+        self.search.set(text);
+        self.spawn(async move { self.reload_records().await });
+    }
+
+    /// Run `fut` in the table page's scope (see `owner`).
+    pub fn spawn(self, fut: impl std::future::Future<Output = ()> + 'static) {
+        Runtime::current().spawn(self.owner, fut);
+    }
+
+    /// Save the filter (queued: see `filter_saves`) and reload the rows.
+    pub fn set_filter(self, filter: Option<FilterGroup>) {
+        let Some(view_id) = self.view_id() else { return };
+        self.filter_saves.save(filter, move |f| {
+            let view_id = view_id.clone();
+            async move { self.apply_view(set_view_filter(view_id, f).await, true).await }
+        });
+    }
+
+    /// Save the sort (queued: see `sort_saves`) and reload the rows.
+    pub fn set_sort(self, sort: Vec<SortItem>) {
+        let Some(view_id) = self.view_id() else { return };
+        self.sort_saves.save(sort, move |s| {
+            let view_id = view_id.clone();
+            async move { self.apply_view(set_view_sort(view_id, s).await, true).await }
+        });
+    }
+
+    pub async fn set_hidden(self, field_ids: Vec<String>, hidden: bool) {
+        let Some(view_id) = self.view_id() else { return };
+        if field_ids.is_empty() {
+            return;
+        }
+        self.apply_view(set_fields_hidden(view_id, field_ids, hidden).await, false).await;
+    }
+
+    pub fn push_field(mut self, field: FieldDto) {
+        if let Some(d) = self.data.write().as_mut() {
+            for r in &mut d.records {
+                r.cells.insert(field.id.clone(), CellValue::Null);
+            }
+            d.table.fields.push(field);
+        }
+    }
+
+    pub fn replace_field(mut self, field: FieldDto) {
+        if let Some(d) = self.data.write().as_mut() {
+            if let Some(f) = d.table.fields.iter_mut().find(|f| f.id == field.id) {
+                *f = field;
+            }
+        }
+    }
+
+    pub fn push_record(mut self, record: RecordDto) {
+        if let Some(d) = self.data.write().as_mut() {
+            d.records.push(record);
+        }
+    }
+
+    pub fn set_cell(mut self, record_id: &str, field_id: &str, value: CellValue) {
+        if let Some(d) = self.data.write().as_mut() {
+            if let Some(r) = d.records.iter_mut().find(|r| r.id == record_id) {
+                r.cells.insert(field_id.to_string(), value);
+            }
+        }
+    }
+}

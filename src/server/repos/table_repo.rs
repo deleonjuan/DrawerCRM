@@ -1,0 +1,47 @@
+use rusqlite::{params, Connection, OptionalExtension};
+
+pub struct TableRow {
+    pub id: String,
+    pub base_id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub plugin_id: Option<String>,
+    pub db_table_name: String,
+}
+
+pub fn insert(c: &Connection, id: &str, base_id: &str, name: &str, db_table_name: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO table_meta (id, base_id, name, db_table_name) VALUES (?1, ?2, ?3, ?4)",
+        params![id, base_id, name, db_table_name],
+    )?;
+    Ok(())
+}
+
+pub fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<TableRow>> {
+    c.query_row(
+        "SELECT id, base_id, name, icon, plugin_id, db_table_name FROM table_meta WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(TableRow {
+                id: r.get(0)?,
+                base_id: r.get(1)?,
+                name: r.get(2)?,
+                icon: r.get(3)?,
+                plugin_id: r.get(4)?,
+                db_table_name: r.get(5)?,
+            })
+        },
+    )
+    .optional()
+}
+
+pub fn rename(c: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE table_meta SET name = ?1, last_modified_time = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?2",
+        params![name, id],
+    )
+}
+
+pub fn count_in_base(c: &Connection, base_id: &str) -> rusqlite::Result<i64> {
+    c.query_row("SELECT COUNT(*) FROM table_meta WHERE base_id = ?1", [base_id], |r| r.get(0))
+}

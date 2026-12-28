@@ -1,0 +1,81 @@
+/* Bases screen, dialog, dropdown and the sidebar's base switcher (modules/spaces, modules/bases). */
+
+/* Bases screen: full width, no tables sidebar; leave room for the macOS traffic lights. */
+.space-screen { position: relative; height: 100vh; }
+.space-screen .page-header { padding-left: 88px; min-height: 72px; }
+.page-pad { padding: 8px 24px 24px 24px; }
+.page-header-title { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; }
+.page-header-title .popover-anchor { min-width: 0; }
+.page-header-spacer { flex: 1; }
+
+/* Dropdown (components/dropdown.rs) */
+.dropdown-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 36px;
+  padding: 0 10px; border: 0; border-radius: 9px; background: none; color: #fff; font: inherit; cursor: default; }
+.dropdown-trigger:hover { background: rgba(255,255,255,.08); }
+.dropdown-trigger:focus-visible { outline: 2px solid #0a84ff; }
+.dropdown-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dropdown-chevron { display: inline-flex; width: 16px; height: 16px; flex: none; color: rgba(255,255,255,.6); }
+.space-switcher-trigger { font-size: 24px; font-weight: 700; height: 44px; margin-left: -10px; }
+.space-switcher-trigger .dropdown-chevron { width: 20px; height: 20px; }
+.dropdown-menu { min-width: 260px; max-width: min(360px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; padding: 6px;
+  box-sizing: border-box; border-radius: 12px; background: #1c1c1e; border: 1px solid rgba(255,255,255,.12);
+  box-shadow: 0 12px 32px rgba(0,0,0,.5); color: rgba(255,255,255,.9); font-size: 14px; }
+.page-header .dropdown-menu { left: 0; right: auto; }
+.dropdown-list { list-style: none; margin: 0; padding: 0; }
+.dropdown-item, .dropdown-action { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 10px;
+  border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: default; }
+.dropdown-item:hover, .dropdown-action:hover { background: rgba(255,255,255,.08); }
+.dropdown-item[aria-selected="true"] { background: rgba(255,255,255,.06); }
+.dropdown-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dropdown-check { display: inline-flex; width: 16px; height: 16px; flex: none; }
+.dropdown-action { margin-top: 4px; border-top: 1px solid rgba(255,255,255,.08); border-radius: 0 0 8px 8px; color: #4da3ff; }
+
+/* Dialog (components/dialog.rs) */
+.dialog-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: rgba(0,0,0,.55); }
+.dialog { width: min(560px, 100%); box-sizing: border-box; padding: 24px 28px 22px; border-radius: 14px;
+  background: #1c1c1e; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 24px 64px rgba(0,0,0,.6); color: #fff; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.dialog-head h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.dialog-close { display: inline-flex; width: 28px; height: 28px; padding: 5px; box-sizing: border-box; border: 0;
+  border-radius: 7px; background: none; color: rgba(255,255,255,.6); cursor: default; }
+.dialog-close:hover { background: rgba(255,255,255,.1); color: #fff; }
+.dialog-form { display: flex; flex-direction: column; gap: 10px; }
+.dialog-label { font-size: 13px; color: rgba(255,255,255,.7); }
+.dialog-input { height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid rgba(255,255,255,.2);
+  background: rgba(255,255,255,.04); color: #fff; font: inherit; font-size: 15px; outline: none; }
+.dialog-input:focus { border-color: #0a84ff; box-shadow: 0 0 0 3px rgba(10,132,255,.25); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
+.form-error { margin: 0; color: #ff8a80; font-size: 13px; }
+
+/* Bases list (Teable's project list) */
+.bases-list { width: 100%; border-collapse: collapse; font-size: 14px; }
+.bases-list th { height: 36px; padding: 0 12px; text-align: left; font-weight: 500; font-size: 13px;
+  color: rgba(255,255,255,.55); border-bottom: 1px solid rgba(255,255,255,.08); }
+.bases-row td { height: 52px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.bases-row { cursor: default; }
+.bases-row:hover td { background: rgba(255,255,255,.04); }
+.bases-row:focus-visible { outline: 2px solid #0a84ff; outline-offset: -2px; }
+.bases-name { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; }
+.bases-icon { display: inline-flex; width: 18px; height: 18px; color: rgba(255,255,255,.75); }
+.bases-col-time { width: 200px; color: rgba(255,255,255,.75); }
+@media (max-width: 720px) { .bases-col-time:nth-child(2) { display: none; } }
+
+/* Empty states */
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 64px 16px; text-align: center; }
+.empty-state h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.empty-state-icon { display: inline-flex; width: 36px; height: 36px; color: rgba(255,255,255,.35); }
+.empty-state-text { margin: 0 0 8px; color: rgba(255,255,255,.6); font-size: 14px; }
+
+/* Sidebar base switcher */
+.base-switcher { position: relative; z-index: 15; display: flex; align-items: center; gap: 2px; min-height: 36px;
+  margin: 0 4px 8px; }
+.base-back { display: inline-flex; flex: none; width: 30px; height: 30px; padding: 6px; box-sizing: border-box;
+  border: 0; border-radius: 8px; background: none; color: rgba(255,255,255,.8); cursor: default; }
+.base-back:hover { background: rgba(255,255,255,.1); }
+.base-back:focus-visible { outline: 2px solid #0a84ff; }
+/* The menu spans the switcher row, so it stays inside the sidebar (which clips overflow). */
+.base-switcher .popover-anchor { position: static; flex: 1; min-width: 0; }
+.base-switcher .dropdown-menu { left: 0; right: 0; min-width: 0; max-width: none; }
+.base-switcher-trigger { width: 100%; font-weight: 600; font-size: 15px; }
+.base-switcher-trigger .dropdown-label { flex: 1; text-align: left; }
