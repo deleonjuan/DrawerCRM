@@ -165,10 +165,10 @@ pub fn FilterConditionRow(path: Vec<usize>, index: usize, condition: FilterCondi
                     LinkValue { field: f, condition: condition.clone(), path: p_pick.clone(), index }
                 } else if let Some(f) = field.clone().filter(|f| f.field_type.is_select()) {
                     SelectValue { field: f, condition: condition.clone(), path: p_pick.clone(), index }
-                } else if field_type.is_some_and(|t| t.is_numeric() || t == FieldType::Rollup || t == FieldType::Date) {
+                } else if field_type.is_some_and(|t| t.is_numeric() || t == FieldType::Rollup || t.is_date()) {
                     input {
                         class: "tb-input tb-grow",
-                        r#type: if field_type == Some(FieldType::Date) { "date" } else { "number" },
+                        r#type: if field_type.is_some_and(|t| t.is_date()) { "date" } else { "number" },
                         step: "any",
                         aria_label: "Value",
                         value: "{value}",

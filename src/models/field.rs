@@ -20,10 +20,13 @@ pub enum FieldType {
     Link,
     Lookup,
     Rollup,
+    AutoNumber,
+    CreatedTime,
+    LastModifiedTime,
 }
 
 impl FieldType {
-    pub const ALL: [FieldType; 15] = [
+    pub const ALL: [FieldType; 18] = [
         FieldType::SingleLineText,
         FieldType::LongText,
         FieldType::Number,
@@ -39,6 +42,9 @@ impl FieldType {
         FieldType::Link,
         FieldType::Lookup,
         FieldType::Rollup,
+        FieldType::AutoNumber,
+        FieldType::CreatedTime,
+        FieldType::LastModifiedTime,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -58,6 +64,9 @@ impl FieldType {
             FieldType::Link => "link",
             FieldType::Lookup => "lookup",
             FieldType::Rollup => "rollup",
+            FieldType::AutoNumber => "autoNumber",
+            FieldType::CreatedTime => "createdTime",
+            FieldType::LastModifiedTime => "lastModifiedTime",
         }
     }
 
@@ -68,9 +77,9 @@ impl FieldType {
     /// Kind of value a cell holds (Teable: string | number | boolean | dateTime).
     pub fn cell_value_type(self) -> &'static str {
         match self {
-            FieldType::Number | FieldType::Currency | FieldType::Rating | FieldType::Rollup => "number",
+            FieldType::Number | FieldType::Currency | FieldType::Rating | FieldType::Rollup | FieldType::AutoNumber => "number",
             FieldType::Checkbox => "boolean",
-            FieldType::Date => "dateTime",
+            FieldType::Date | FieldType::CreatedTime | FieldType::LastModifiedTime => "dateTime",
             _ => "string",
         }
     }
@@ -79,7 +88,7 @@ impl FieldType {
     pub fn db_field_type(self) -> &'static str {
         match self {
             FieldType::Number | FieldType::Currency => "REAL",
-            FieldType::Checkbox | FieldType::Rating => "INTEGER",
+            FieldType::Checkbox | FieldType::Rating | FieldType::AutoNumber => "INTEGER",
             _ => "TEXT",
         }
     }
@@ -94,6 +103,31 @@ impl FieldType {
         matches!(self, FieldType::Lookup | FieldType::Rollup)
     }
 
+    /// Read-only fields backed by a system column of the record table (no column is added or dropped for them).
+    pub fn system_column(self) -> Option<&'static str> {
+        match self {
+            FieldType::AutoNumber => Some("__auto_number"),
+            FieldType::CreatedTime => Some("__created_time"),
+            FieldType::LastModifiedTime => Some("__last_modified_time"),
+            _ => None,
+        }
+    }
+
+    /// Name a new field of this type gets when the user gives none.
+    pub fn default_name(self) -> Option<&'static str> {
+        match self {
+            FieldType::AutoNumber => Some("Auto number"),
+            FieldType::CreatedTime => Some("Created time"),
+            FieldType::LastModifiedTime => Some("Last modified time"),
+            _ => None,
+        }
+    }
+
+    /// Holds an ISO date-time.
+    pub fn is_date(self) -> bool {
+        matches!(self, FieldType::Date | FieldType::CreatedTime | FieldType::LastModifiedTime)
+    }
+
     /// Stored and compared as text (case-insensitively).
     pub fn is_text(self) -> bool {
         matches!(
@@ -103,7 +137,7 @@ impl FieldType {
     }
 
     pub fn is_numeric(self) -> bool {
-        matches!(self, FieldType::Number | FieldType::Currency | FieldType::Rating)
+        matches!(self, FieldType::Number | FieldType::Currency | FieldType::Rating | FieldType::AutoNumber)
     }
 
     pub fn is_select(self) -> bool {
@@ -219,7 +253,7 @@ impl RollupExpr {
         match self {
             RollupExpr::CountAll | RollupExpr::CountA | RollupExpr::CountDistinct => true,
             RollupExpr::Sum | RollupExpr::Average => t.is_numeric(),
-            RollupExpr::Min | RollupExpr::Max => t.is_numeric() || t == FieldType::Date,
+            RollupExpr::Min | RollupExpr::Max => t.is_numeric() || t.is_date(),
             RollupExpr::And | RollupExpr::Or => t == FieldType::Checkbox,
             RollupExpr::ArrayJoin => t.is_text() || t.is_numeric(),
         }

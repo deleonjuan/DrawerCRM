@@ -7,7 +7,7 @@ use rusqlite::types::Value;
 use super::computed::{lit, Computed};
 use crate::models::{FieldOptions, FieldType, FilterCondition, FilterGroup, FilterItem, FilterOperator, SortOrder, ViewDto};
 use crate::server::repos::field_repo::FieldRow;
-use crate::server::repos::record_repo::ident;
+use crate::server::repos::record_repo::{column_sql, ident};
 
 /// Link field id -> (foreign physical table, foreign title column): what filter and sort need
 /// to reach a link's title.
@@ -47,7 +47,7 @@ pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &
         .filter_map(|f| match qc.computed.get(&f.dto.id) {
             Some(c) => Some((f.dto.id.as_str(), (format!("({})", c.sql), c.value_type()))),
             None if f.dto.field_type.is_computed() => None,
-            None => Some((f.dto.id.as_str(), (ident(&f.db_field_name), f.dto.field_type))),
+            None => Some((f.dto.id.as_str(), (column_sql(f), f.dto.field_type))),
         })
         .collect();
     let mut params = Vec::new();
@@ -60,7 +60,7 @@ pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &
             .filter(|f| f.dto.is_primary || !view.is_hidden(&f.dto.id))
             .map(|f| {
                 params.push(Value::Text(q.to_string()));
-                format!("instr(lower({}), lower(?)) > 0", ident(&f.db_field_name))
+                format!("instr(lower({}), lower(?)) > 0", column_sql(f))
             })
             .collect();
         if !any.is_empty() {
@@ -90,7 +90,7 @@ pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &
 /// What a column sorts by: text ignores case, a single select follows its choices' order.
 /// ponytail: a multi select sorts by its stored JSON text.
 fn sort_expr(f: &FieldRow, ctx: &Ctx) -> String {
-    let col = ident(&f.db_field_name);
+    let col = column_sql(f);
     match (f.dto.field_type, &f.dto.options) {
         (t, _) if t.is_computed() => match ctx.computed.get(&f.dto.id) {
             Some(c) if c.value_type() == FieldType::SingleLineText => format!("({}) COLLATE NOCASE", c.sql),
@@ -210,7 +210,7 @@ fn condition_sql(
             _ => return None,
         });
     }
-    if *ft == FieldType::Date {
+    if ft.is_date() {
         // ponytail: compares whole days, ignoring the time of day; add datetime(?) compares if needed.
         let op = match c.operator {
             Is => "=",

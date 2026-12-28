@@ -21,7 +21,7 @@ pub(super) fn add_field(
 ) -> AppResult<FieldRow> {
     let order = order::between(field_repo::max_order(c, table_id)?, None);
     let row = field_repo::insert(c, table_id, name, field_type, options, is_primary, order)?;
-    if field_type.has_column() {
+    if field_type.has_column() && field_type.system_column().is_none() {
         record_repo::add_column(c, db_table_name, &row.db_field_name, field_type.db_field_type())?;
     }
     Ok(row)
@@ -90,7 +90,10 @@ pub fn create_field(
     let table = require_table(c, table_id)?;
     let name = match name {
         Some(n) => validate::name(&n)?,
-        None => format!("{DEFAULT_FIELD_PREFIX} {}", field_repo::count(c, table_id)? + 1),
+        None => match field_type.default_name() {
+            Some(n) => n.to_string(),
+            None => format!("{DEFAULT_FIELD_PREFIX} {}", field_repo::count(c, table_id)? + 1),
+        },
     };
     if field_type == FieldType::Link {
         return create_link_field(c, table_id, &table.db_table_name, &table.base_id, &table.name, name, options);

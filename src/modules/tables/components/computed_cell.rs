@@ -4,7 +4,9 @@ use crate::models::{CellValue, FieldDto};
 
 fn show(v: &CellValue) -> String {
     match v {
-        CellValue::Text(s) | CellValue::Date(s) => s.clone(),
+        CellValue::Text(s) => s.clone(),
+        // ponytail: shown in UTC as written (2024-05-01 10:30); convert to local time when a date format option exists.
+        CellValue::Date(s) => s.replace('T', " ").chars().take(16).collect(),
         CellValue::Number(n) => n.to_string(),
         CellValue::Bool(b) => if *b { "✓" } else { "✗" }.into(),
         _ => String::new(),

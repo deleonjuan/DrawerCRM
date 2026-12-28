@@ -6,7 +6,8 @@ use rusqlite::Connection;
 use super::{computed, link_service, record_query, require_table, view_service};
 use crate::models::{CellValue, FieldDto, FieldType, RecordDto};
 use crate::server::constants::{MAX_PAGE_SIZE, MAX_TEXT_CHARS};
-use crate::server::repos::{field_repo, record_repo};
+use crate::server::repos::field_repo::{self, FieldRow};
+use crate::server::repos::record_repo;
 use crate::server::{validate, AppError, AppResult};
 
 /// Rows of the table as its default view shows them (filtered, sorted), narrowed by `search`.
@@ -37,22 +38,34 @@ pub fn list_records(
         limit.min(MAX_PAGE_SIZE),
         &exprs,
     )?;
-    link_service::fill(c, &fields, &mut records)?;
-    for r in &mut records {
+    finish_records(c, &fields, &ctx, &mut records)?;
+    Ok(records)
+}
+
+/// Fills what the row query can't: link titles and typed computed values.
+fn finish_records(c: &Connection, fields: &[FieldRow], ctx: &record_query::QueryCtx, records: &mut [RecordDto]) -> AppResult<()> {
+    link_service::fill(c, fields, records)?;
+    for r in records.iter_mut() {
         for (id, x) in &ctx.computed {
             let raw = r.cells.remove(id).unwrap_or(CellValue::Null);
             r.cells.insert(id.clone(), computed::finish(x, raw));
         }
     }
-    Ok(records)
+    Ok(())
 }
 
 pub fn create_record(c: &Connection, table_id: &str) -> AppResult<RecordDto> {
     let t = require_table(c, table_id)?;
-    let (id, auto_number) = record_repo::insert(c, &t.db_table_name)?;
-    let cells: HashMap<_, _> =
-        field_repo::list(c, table_id)?.into_iter().map(|f| (f.dto.id, CellValue::Null)).collect();
-    Ok(RecordDto { id, auto_number, cells })
+    let (id, _) = record_repo::insert(c, &t.db_table_name)?;
+    // Read the new row back so auto fields (auto number, created time) already have their values.
+    let fields = field_repo::list(c, table_id)?;
+    let ctx = record_query::QueryCtx::load(c, &fields, &t.db_table_name)?;
+    let exprs: HashMap<String, String> = ctx.computed.iter().map(|(k, x)| (k.clone(), x.sql.clone())).collect();
+    let mut rows = record_repo::list(
+        c, &t.db_table_name, &fields, "WHERE __id = ?", vec![rusqlite::types::Value::Text(id)], "", 0, 1, &exprs,
+    )?;
+    finish_records(c, &fields, &ctx, &mut rows)?;
+    rows.pop().ok_or(AppError::NotFound("record"))
 }
 
 /// Writes one cell after checking the field belongs to the table and the value fits its type.
@@ -68,8 +81,8 @@ pub fn update_cell(
     let field = field_repo::get(c, field_id)?
         .filter(|f| f.dto.table_id == table_id)
         .ok_or(AppError::NotFound("field"))?;
-    if field.dto.field_type.is_computed() {
-        return Err(AppError::Invalid("Lookup and rollup fields are read-only".into()));
+    if field.dto.field_type.is_computed() || field.dto.field_type.system_column().is_some() {
+        return Err(AppError::Invalid("This field is read-only".into()));
     }
     if field.dto.field_type == FieldType::Link {
         let links = match value {

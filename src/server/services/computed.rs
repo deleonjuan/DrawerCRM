@@ -25,7 +25,7 @@ impl Computed {
     pub fn value_type(&self) -> FieldType {
         match self.rollup {
             None | Some(RollupExpr::ArrayJoin) => FieldType::SingleLineText,
-            Some(RollupExpr::Min | RollupExpr::Max) if self.target.field_type == FieldType::Date => FieldType::Date,
+            Some(RollupExpr::Min | RollupExpr::Max) if self.target.field_type.is_date() => FieldType::Date,
             Some(_) => FieldType::Number,
         }
     }
@@ -105,7 +105,7 @@ pub fn finish(comp: &Computed, raw: CellValue) -> CellValue {
         (_, CellValue::Null) => CellValue::Null,
         (None, CellValue::Text(json)) => lookup_values(&comp.target, &json),
         (Some(RollupExpr::And | RollupExpr::Or), CellValue::Number(n)) => CellValue::Bool(n != 0.0),
-        (Some(RollupExpr::Min | RollupExpr::Max), CellValue::Text(s)) if comp.target.field_type == FieldType::Date => CellValue::Date(s),
+        (Some(RollupExpr::Min | RollupExpr::Max), CellValue::Text(s)) if comp.target.field_type.is_date() => CellValue::Date(s),
         (_, v) => v,
     }
 }
@@ -120,7 +120,7 @@ fn lookup_values(target: &FieldDto, json: &str) -> CellValue {
             (FieldType::Checkbox, v) => Some(CellValue::Bool(v.as_i64() == Some(1))),
             (_, J::Null) => None,
             (t, J::Number(n)) if t.is_numeric() => n.as_f64().map(CellValue::Number),
-            (FieldType::Date, J::String(s)) => Some(CellValue::Date(s)),
+            (t, J::String(s)) if t.is_date() => Some(CellValue::Date(s)),
             (FieldType::SingleSelect, J::String(id)) => name(&id).map(CellValue::Text),
             (FieldType::MultipleSelect, J::String(ids)) => {
                 let names: Vec<String> =

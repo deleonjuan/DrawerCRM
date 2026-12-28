@@ -18,6 +18,14 @@ pub fn ident(name: &str) -> String {
     format!("\"{name}\"")
 }
 
+/// SQL for a field's value: its column, or for last-modified the creation time until the first edit.
+pub fn column_sql(f: &FieldRow) -> String {
+    match f.dto.field_type {
+        FieldType::LastModifiedTime => format!("COALESCE({}, {})", ident("__last_modified_time"), ident("__created_time")),
+        _ => ident(&f.db_field_name),
+    }
+}
+
 pub fn create_table(c: &Connection, table: &str) -> rusqlite::Result<()> {
     c.execute_batch(&format!(
         "CREATE TABLE {} (
@@ -60,7 +68,7 @@ pub fn list(
         .iter()
         .map(|f| match f.dto.field_type.is_computed() {
             true => format!(", ({})", computed.get(&f.dto.id).map_or("NULL", String::as_str)),
-            false => format!(", {}", ident(&f.db_field_name)),
+            false => format!(", {}", column_sql(f)),
         })
         .collect();
     let sql = format!("SELECT __id, __auto_number{cols} FROM {} {where_sql} {order_sql} LIMIT ? OFFSET ?", ident(table));
@@ -101,7 +109,7 @@ fn cell_from_sql(t: FieldType, v: Value) -> CellValue {
         (FieldType::Checkbox, Value::Integer(i)) => CellValue::Bool(i != 0),
         (t, Value::Integer(i)) if t.is_numeric() => CellValue::Number(i as f64),
         (t, Value::Real(f)) if t.is_numeric() => CellValue::Number(f),
-        (FieldType::Date, Value::Text(s)) => CellValue::Date(s),
+        (t, Value::Text(s)) if t.is_date() => CellValue::Date(s),
         (FieldType::SingleSelect, Value::Text(s)) => CellValue::Select(vec![s]),
         (FieldType::MultipleSelect, Value::Text(s)) => CellValue::Select(serde_json::from_str(&s).unwrap_or_default()),
         (_, Value::Text(s)) => CellValue::Text(s),

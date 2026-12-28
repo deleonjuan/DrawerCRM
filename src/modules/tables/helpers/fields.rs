@@ -20,6 +20,9 @@ pub fn field_type_glyph(field_type: FieldType) -> &'static str {
         FieldType::Link => "⇄",
         FieldType::Lookup => "↳",
         FieldType::Rollup => "Σ",
+        FieldType::AutoNumber => "№",
+        FieldType::CreatedTime => "⊕",
+        FieldType::LastModifiedTime => "⟳",
     }
 }
 
@@ -40,6 +43,9 @@ pub fn field_type_label(field_type: FieldType) -> &'static str {
         FieldType::Link => "Link to another table",
         FieldType::Lookup => "Lookup",
         FieldType::Rollup => "Rollup",
+        FieldType::AutoNumber => "Auto number",
+        FieldType::CreatedTime => "Created time",
+        FieldType::LastModifiedTime => "Last modified time",
     }
 }
 

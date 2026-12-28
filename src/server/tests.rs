@@ -798,3 +798,54 @@ mod computed {
         assert_eq!(col(&f, &f.cos, &sum), [V::Null, V::Null, V::Null]);
     }
 }
+
+mod auto_fields {
+    use super::setup;
+    use crate::models::{
+        CellValue as V, Conjunction, FieldType as T, FilterCondition, FilterGroup, FilterItem, FilterOperator, SortItem, SortOrder,
+    };
+    use crate::server::services::{field_service, record_service, table_service, view_service};
+
+    #[test]
+    fn auto_number_created_and_modified() {
+        let (mut c, base) = setup();
+        let t = table_service::create_table(&mut c, &base, None, None).unwrap();
+        let mk = |c: &mut rusqlite::Connection, ft| field_service::create_field(c, &t.id, None, ft, None).unwrap();
+        let (num, created, modified) = (mk(&mut c, T::AutoNumber), mk(&mut c, T::CreatedTime), mk(&mut c, T::LastModifiedTime));
+        assert_eq!((num.name.as_str(), created.name.as_str()), ("Auto number", "Created time"));
+
+        // Existing rows have values at once; a new record comes back with its own.
+        let rows = record_service::list_records(&c, &t.id, 0, 10, None).unwrap();
+        assert_eq!(rows.iter().map(|r| r.cells[&num.id].clone()).collect::<Vec<_>>(), [V::Number(1.0), V::Number(2.0), V::Number(3.0)]);
+        let new = record_service::create_record(&c, &t.id).unwrap();
+        assert_eq!(new.cells[&num.id], V::Number(4.0));
+        assert!(matches!(new.cells[&created.id], V::Date(_)));
+        assert_eq!(new.cells[&created.id], new.cells[&modified.id]); // never edited: modified = created
+
+        // Editing a cell moves only last-modified; the auto fields can't be written.
+        let rec = &rows[0].id;
+        c.execute(&format!("UPDATE \"t_{}\" SET __created_time = '2020-01-01T00:00:00.000Z'", t.id), []).unwrap();
+        record_service::update_cell(&c, &t.id, rec, &t.fields[0].id, V::Text("x".into())).unwrap();
+        let rows = record_service::list_records(&c, &t.id, 0, 10, None).unwrap();
+        assert_eq!(rows[0].cells[&created.id], V::Date("2020-01-01T00:00:00.000Z".into()));
+        assert_ne!(rows[0].cells[&modified.id], rows[0].cells[&created.id]);
+        assert_eq!(rows[1].cells[&modified.id], rows[1].cells[&created.id]);
+        for f in [&num, &created, &modified] {
+            assert!(record_service::update_cell(&c, &t.id, rec, &f.id, V::Number(1.0)).is_err());
+        }
+
+        // Filter by created date, sort by auto number descending.
+        let view = view_service::default_view(&c, &t.id).unwrap().id;
+        let cond = FilterCondition { field_id: created.id.clone(), operator: FilterOperator::IsBefore, value: Some("2021-01-01".into()) };
+        view_service::set_filter(&c, &view, Some(FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] })).unwrap();
+        assert_eq!(record_service::list_records(&c, &t.id, 0, 10, None).unwrap().len(), 4);
+        view_service::set_filter(&c, &view, None).unwrap();
+        view_service::set_sort(&c, &view, vec![SortItem { field_id: num.id.clone(), order: SortOrder::Desc }]).unwrap();
+        let rows = record_service::list_records(&c, &t.id, 0, 10, None).unwrap();
+        assert_eq!(rows[0].cells[&num.id], V::Number(4.0));
+
+        // Removing a field row leaves the system columns (and so the other auto fields) intact.
+        c.execute("DELETE FROM field WHERE id = ?1", [&num.id]).unwrap();
+        assert_eq!(record_service::list_records(&c, &t.id, 0, 10, None).unwrap().len(), 4);
+    }
+}

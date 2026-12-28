@@ -47,7 +47,8 @@ pub fn insert(
 ) -> rusqlite::Result<FieldRow> {
     let id = new_id(FIELD);
     let json = options.as_ref().map(|o| serde_json::to_string(o).expect("options serialize"));
-    let db_field_name = format!("c_{id}");
+    // Auto fields read a system column of the record table instead of owning one.
+    let db_field_name = field_type.system_column().map_or_else(|| format!("c_{id}"), String::from);
     c.execute(
         r#"INSERT INTO field (id, table_id, name, type, cell_value_type, db_field_type, db_field_name, is_primary, "order", options)
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,

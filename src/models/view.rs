@@ -145,7 +145,7 @@ impl FilterOperator {
             // ponytail: a rollup is offered number operators whatever it computes; text and date rollups ignore the ones they can't read.
             t if t.is_numeric() || t == FieldType::Rollup => Self::NUMBER,
             FieldType::Lookup => Self::LOOKUP,
-            FieldType::Date => Self::DATE,
+            t if t.is_date() => Self::DATE,
             FieldType::Checkbox => Self::CHECKBOX,
             FieldType::SingleSelect => Self::SINGLE_SELECT,
             FieldType::Link => Self::LINK,
@@ -317,7 +317,7 @@ impl SortOrder {
         let asc = self == SortOrder::Asc;
         match field_type {
             t if t.is_numeric() || t == FieldType::Rollup => if asc { "1 → 9" } else { "9 → 1" },
-            FieldType::Date => if asc { "oldest → newest" } else { "newest → oldest" },
+            t if t.is_date() => if asc { "oldest → newest" } else { "newest → oldest" },
             FieldType::Checkbox => if asc { "unchecked → checked" } else { "checked → unchecked" },
             _ => if asc { "A → Z" } else { "Z → A" },
         }
