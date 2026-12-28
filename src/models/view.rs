@@ -120,6 +120,7 @@ impl FilterOperator {
         FilterOperator::IsEmpty,
         FilterOperator::IsNotEmpty,
     ];
+    const LOOKUP: &'static [FilterOperator] = &[FilterOperator::Contains, FilterOperator::IsEmpty, FilterOperator::IsNotEmpty];
     const CHECKBOX: &'static [FilterOperator] = &[FilterOperator::IsChecked, FilterOperator::IsNotChecked];
     const SINGLE_SELECT: &'static [FilterOperator] = &[
         FilterOperator::Is,
@@ -141,7 +142,9 @@ impl FilterOperator {
     pub fn for_type(field_type: FieldType) -> &'static [FilterOperator] {
         match field_type {
             t if t.is_text() => Self::TEXT,
-            t if t.is_numeric() => Self::NUMBER,
+            // ponytail: a rollup is offered number operators whatever it computes; text and date rollups ignore the ones they can't read.
+            t if t.is_numeric() || t == FieldType::Rollup => Self::NUMBER,
+            FieldType::Lookup => Self::LOOKUP,
             FieldType::Date => Self::DATE,
             FieldType::Checkbox => Self::CHECKBOX,
             FieldType::SingleSelect => Self::SINGLE_SELECT,
@@ -313,7 +316,7 @@ impl SortOrder {
     pub fn label(self, field_type: FieldType) -> &'static str {
         let asc = self == SortOrder::Asc;
         match field_type {
-            t if t.is_numeric() => if asc { "1 → 9" } else { "9 → 1" },
+            t if t.is_numeric() || t == FieldType::Rollup => if asc { "1 → 9" } else { "9 → 1" },
             FieldType::Date => if asc { "oldest → newest" } else { "newest → oldest" },
             FieldType::Checkbox => if asc { "unchecked → checked" } else { "checked → unchecked" },
             _ => if asc { "A → Z" } else { "Z → A" },

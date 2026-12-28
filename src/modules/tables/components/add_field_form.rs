@@ -1,14 +1,14 @@
 use dioxus::prelude::*;
 
 use crate::components::button::{Button, ButtonVariant};
-use crate::models::{Choice, FieldDto, FieldOptions, FieldType, Relationship, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
+use crate::models::{Choice, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
 use crate::modules::layout::use_drawer;
 use crate::modules::tables::helpers::{field_type_glyph, field_type_label};
 use crate::modules::tables::queries::{create_field, get_table, list_base_tables};
 
 /// Body of the "Add field" drawer: name, type and that type's options. Save creates the column.
 #[component]
-pub fn AddFieldForm(table_id: String, base_id: String, on_created: Callback<FieldDto>) -> Element {
+pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on_created: Callback<FieldDto>) -> Element {
     let drawer = use_drawer();
     let mut name = use_signal(String::new);
     let mut ft = use_signal(|| FieldType::SingleLineText);
@@ -24,12 +24,42 @@ pub fn AddFieldForm(table_id: String, base_id: String, on_created: Callback<Fiel
     let mut multiple = use_signal(|| true);
     let mut symmetric = use_signal(|| true);
     let mut title_field = use_signal(String::new);
+    let mut link_field = use_signal(String::new);
+    let mut target = use_signal(String::new);
+    let mut expr = use_signal(|| RollupExpr::Sum);
+    let link_fields: Vec<FieldDto> = fields.iter().filter(|f| f.field_type == FieldType::Link).cloned().collect();
     let tables = use_resource(move || list_base_tables(base_id.clone()));
     // The table being linked to (the first one until the user picks), and its fields for the label.
     let chosen = move || {
         Some(foreign()).filter(|f| !f.is_empty()).or_else(|| {
             tables.read().as_ref().and_then(|r| r.as_ref().ok()).and_then(|t| t.first().map(|t| t.id.clone()))
         })
+    };
+    // Lookup and rollup: the link field in use (the first until picked) and the table it points at.
+    let links = link_fields.clone();
+    let chosen_link = use_memo(move || links.iter().find(|f| f.id == link_field()).or(links.first()).cloned());
+    let source_table = use_resource(move || async move {
+        match chosen_link().and_then(|f| f.link().map(|(t, _)| t.to_string())) {
+            Some(id) => get_table(id).await.ok(),
+            None => None,
+        }
+    });
+    // Target candidates: stored fields of the linked table that the rollup expression can take.
+    let candidates = move || -> Vec<FieldDto> {
+        let (t, e) = (ft(), expr());
+        source_table
+            .read()
+            .clone()
+            .flatten()
+            .map(|t| t.fields)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| f.field_type.has_column() && (t != FieldType::Rollup || e.accepts(f.field_type)))
+            .collect()
+    };
+    let chosen_target = move || {
+        let c = candidates();
+        c.iter().find(|f| f.id == target()).or(c.first()).map(|f| f.id.clone())
     };
     let foreign_table = use_resource(move || async move {
         match chosen() {
@@ -52,6 +82,17 @@ pub fn AddFieldForm(table_id: String, base_id: String, on_created: Callback<Fiel
                     .map(|(i, name)| Choice { id: String::new(), name, color: CHOICE_COLORS[i % CHOICE_COLORS.len()].into() })
                     .collect(),
             }),
+            FieldType::Lookup | FieldType::Rollup => {
+                let (Some(link), Some(lookup_field_id)) = (chosen_link(), chosen_target()) else {
+                    error.set(Some("Choose a link field and a field to show".into()));
+                    return;
+                };
+                Some(if t == FieldType::Lookup {
+                    FieldOptions::Lookup { link_field_id: link.id, lookup_field_id }
+                } else {
+                    FieldOptions::Rollup { link_field_id: link.id, lookup_field_id, expression: expr(), precision: precision() }
+                })
+            }
             FieldType::Link => {
                 let Some(foreign_table_id) = chosen() else {
                     error.set(Some("Choose the table to link to".into()));
@@ -101,16 +142,76 @@ pub fn AddFieldForm(table_id: String, base_id: String, on_created: Callback<Fiel
                 onchange: move |e| {
                     if let Some(t) = FieldType::parse(&e.value()) {
                         ft.set(t);
-                        precision.set(if t == FieldType::Currency { 2 } else { 0 });
+                        precision.set(if matches!(t, FieldType::Currency | FieldType::Rollup) { 2 } else { 0 });
+                        target.set(String::new());
                     }
                 },
                 for t in FieldType::ALL {
-                    option { key: "{t.as_str()}", value: t.as_str(), selected: t == ft(),
+                    option {
+                        key: "{t.as_str()}",
+                        value: t.as_str(),
+                        selected: t == ft(),
+                        disabled: t.is_computed() && link_fields.is_empty(),
                         "{field_type_glyph(t)}  {field_type_label(t)}"
+                        if t.is_computed() && link_fields.is_empty() {
+                            " (add a link field first)"
+                        }
                     }
                 }
             }
 
+            if ft().is_computed() {
+                label { class: "af-label", "Link field" }
+                select {
+                    class: "tb-select",
+                    aria_label: "Link field",
+                    onchange: move |e| {
+                        link_field.set(e.value());
+                        target.set(String::new());
+                    },
+                    for f in link_fields.iter().cloned() {
+                        option { key: "{f.id}", value: "{f.id}", selected: Some(f.id.clone()) == chosen_link().map(|l| l.id), "{f.name}" }
+                    }
+                }
+                if ft() == FieldType::Rollup {
+                    label { class: "af-label", "Calculate" }
+                    select {
+                        class: "tb-select",
+                        aria_label: "Calculation",
+                        onchange: move |e| {
+                            if let Some(x) = RollupExpr::parse(&e.value()) {
+                                expr.set(x);
+                                target.set(String::new());
+                            }
+                        },
+                        for x in RollupExpr::ALL {
+                            option { key: "{x.as_str()}", value: x.as_str(), selected: x == expr(), "{x.label()}" }
+                        }
+                    }
+                }
+                label { class: "af-label", "Field" }
+                select {
+                    class: "tb-select",
+                    aria_label: "Field of the linked records",
+                    onchange: move |e| target.set(e.value()),
+                    for f in candidates() {
+                        option { key: "{f.id}", value: "{f.id}", selected: Some(f.id.clone()) == chosen_target(),
+                            "{field_type_glyph(f.field_type)}  {f.name}"
+                        }
+                    }
+                }
+            }
+            if ft() == FieldType::Rollup {
+                label { class: "af-label", "Decimal places" }
+                input {
+                    class: "tb-input",
+                    r#type: "number",
+                    min: "0",
+                    max: "{MAX_PRECISION}",
+                    value: "{precision}",
+                    oninput: move |e| precision.set(e.value().parse().unwrap_or(0)),
+                }
+            }
             if matches!(ft(), FieldType::Number | FieldType::Currency) {
                 label { class: "af-label", "Decimal places" }
                 input {

@@ -95,6 +95,9 @@ pub fn create_field(
     if field_type == FieldType::Link {
         return create_link_field(c, table_id, &table.db_table_name, &table.base_id, &table.name, name, options);
     }
+    if field_type.is_computed() {
+        return create_computed_field(c, table_id, &table.db_table_name, name, field_type, options);
+    }
     let options = clean_options(field_type, options)?;
     let tx = c.transaction()?;
     let row = add_field(&tx, table_id, &table.db_table_name, &name, field_type, options, false)?;
@@ -158,6 +161,46 @@ fn create_link_field(
         field_repo::set_options(&tx, &row.dto.id, &opts)?;
         row.dto.options = Some(opts);
     }
+    tx.commit()?;
+    Ok(row.dto)
+}
+
+/// Lookup or rollup: no column, only the options. Checks them the way reading will.
+fn create_computed_field(
+    c: &mut Connection,
+    table_id: &str,
+    db_table_name: &str,
+    name: String,
+    field_type: FieldType,
+    options: Option<FieldOptions>,
+) -> AppResult<FieldDto> {
+    let options = options.ok_or_else(|| AppError::Invalid("Choose a link field and a field to show".into()))?;
+    let options = match (field_type, options) {
+        (FieldType::Lookup, o @ FieldOptions::Lookup { .. }) => o,
+        (FieldType::Rollup, FieldOptions::Rollup { link_field_id, lookup_field_id, expression, precision }) => {
+            if precision > MAX_PRECISION {
+                return Err(AppError::Invalid(format!("Precision can be 0 to {MAX_PRECISION}")));
+            }
+            FieldOptions::Rollup { link_field_id, lookup_field_id, expression, precision }
+        }
+        _ => return Err(AppError::Invalid("Those options don't fit this field type".into())),
+    };
+    let fields = field_repo::list(c, table_id)?;
+    let probe = FieldDto {
+        id: String::new(),
+        table_id: table_id.into(),
+        name: name.clone(),
+        field_type,
+        options: Some(options.clone()),
+        is_primary: false,
+        order: 0.0,
+        has_error: false,
+    };
+    if super::computed::resolve(c, &probe, &fields, db_table_name)?.is_none() {
+        return Err(AppError::Invalid("Pick a link field of this table and a field of the table it links to that fits".into()));
+    }
+    let tx = c.transaction()?;
+    let row = add_field(&tx, table_id, db_table_name, &name, field_type, Some(options), false)?;
     tx.commit()?;
     Ok(row.dto)
 }

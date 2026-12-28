@@ -661,3 +661,140 @@ mod links {
         assert_eq!(candidates(&c, &company.id, "gam", 0, 10).unwrap()[0].title, "Gamma");
     }
 }
+
+mod computed {
+    use super::setup;
+    use crate::models::{
+        CellValue as V, Choice, Conjunction, FieldDto, FieldOptions as O, FieldType as T, FilterCondition, FilterGroup,
+        FilterItem, FilterOperator, LinkRef, Relationship, RollupExpr as X, SortItem, SortOrder, TableDto,
+    };
+    use crate::server::services::{field_service, record_service, table_service, view_service};
+    use rusqlite::Connection;
+
+    struct Fx {
+        c: Connection,
+        deals: TableDto,
+        cos: TableDto,
+        deal_ids: Vec<String>,
+        co_ids: Vec<String>,
+        value: FieldDto,
+        won: FieldDto,
+        industry: FieldDto,
+        company: FieldDto,
+        deals_link: FieldDto,
+    }
+
+    /// Companies Acme (tech) and Beta (food); deals 10/20 -> Acme (first won), 5 -> Beta, one deal with no company.
+    fn fx() -> Fx {
+        let (mut c, base) = setup();
+        let deals = table_service::create_table(&mut c, &base, None, Some("Deals".into())).unwrap();
+        let cos = table_service::create_table(&mut c, &base, None, Some("Companies".into())).unwrap();
+        record_service::create_record(&c, &deals.id).unwrap(); // 4 deals
+        let mk = |c: &mut Connection, t: &TableDto, n: &str, ft, o| field_service::create_field(c, &t.id, Some(n.into()), ft, o).unwrap();
+        let value = mk(&mut c, &deals, "Value", T::Number, None);
+        let won = mk(&mut c, &deals, "Won", T::Checkbox, None);
+        let industry = mk(&mut c, &cos, "Industry", T::SingleLineText, None);
+        let lo = O::Link { foreign_table_id: cos.id.clone(), relationship: Relationship::ManyOne, symmetric_field_id: None, is_one_way: false, title_field_id: None };
+        let company = mk(&mut c, &deals, "Company", T::Link, Some(lo));
+        let cos_t = table_service::get_table(&c, &cos.id).unwrap();
+        let deals_link = cos_t.fields.iter().find(|f| f.field_type == T::Link).unwrap().clone();
+        let ids = |c: &Connection, t: &TableDto| record_service::list_records(c, &t.id, 0, 10, None).unwrap().into_iter().map(|r| r.id).collect::<Vec<_>>();
+        let (d, co) = (ids(&c, &deals), ids(&c, &cos));
+        let set = |t: &TableDto, r: &str, f: &FieldDto, v: V| {
+            record_service::update_cell(&c, &t.id, r, &f.id, v).unwrap();
+        };
+        for (r, n, w) in [(&d[0], 10.0, true), (&d[1], 20.0, false), (&d[2], 5.0, true)] {
+            set(&deals, r, &value, V::Number(n));
+            set(&deals, r, &won, V::Bool(w));
+        }
+        set(&cos, &co[0], &industry, V::Text("tech".into()));
+        set(&cos, &co[1], &industry, V::Text("food".into()));
+        set(&cos, &co[0], &cos_t.fields[0], V::Text("Acme".into()));
+        set(&cos, &co[1], &cos_t.fields[0], V::Text("Beta".into()));
+        let l = |id: &str| V::Links(vec![LinkRef { id: id.into(), title: String::new() }]);
+        set(&deals, &d[0], &company, l(&co[0]));
+        set(&deals, &d[1], &company, l(&co[0]));
+        set(&deals, &d[2], &company, l(&co[1]));
+        Fx { c, deals, cos: cos_t, deal_ids: d, co_ids: co, value, won, industry, company, deals_link }
+    }
+
+    fn rollup(f: &mut Fx, target: &FieldDto, expression: X) -> FieldDto {
+        let o = O::Rollup { link_field_id: f.deals_link.id.clone(), lookup_field_id: target.id.clone(), expression, precision: 2 };
+        field_service::create_field(&mut f.c, &f.cos.id, None, T::Rollup, Some(o)).unwrap()
+    }
+
+    fn col(f: &Fx, t: &TableDto, field: &FieldDto) -> Vec<V> {
+        record_service::list_records(&f.c, &t.id, 0, 10, None).unwrap().iter().map(|r| r.cells[&field.id].clone()).collect()
+    }
+
+    #[test]
+    fn lookup_and_rollups() {
+        let mut f = fx();
+        let lo = O::Lookup { link_field_id: f.company.id.clone(), lookup_field_id: f.industry.id.clone() };
+        let ind = field_service::create_field(&mut f.c, &f.deals.id, None, T::Lookup, Some(lo)).unwrap();
+        assert_eq!(col(&f, &f.deals, &ind), [V::Array(vec![V::Text("tech".into())]), V::Array(vec![V::Text("tech".into())]), V::Array(vec![V::Text("food".into())]), V::Null]);
+
+        let n = |x| V::Number(x);
+        for (target, expr, want) in [
+            (f.value.clone(), X::Sum, [n(30.0), n(5.0), V::Null]),
+            (f.value.clone(), X::Average, [n(15.0), n(5.0), V::Null]),
+            (f.value.clone(), X::Min, [n(10.0), n(5.0), V::Null]),
+            (f.value.clone(), X::Max, [n(20.0), n(5.0), V::Null]),
+            (f.value.clone(), X::CountAll, [n(2.0), n(1.0), n(0.0)]),
+            (f.value.clone(), X::CountA, [n(2.0), n(1.0), n(0.0)]),
+            (f.value.clone(), X::CountDistinct, [n(2.0), n(1.0), n(0.0)]),
+            (f.won.clone(), X::And, [V::Bool(false), V::Bool(true), V::Null]),
+            (f.won.clone(), X::Or, [V::Bool(true), V::Bool(true), V::Null]),
+            (f.value.clone(), X::ArrayJoin, [V::Text("10.0, 20.0".into()), V::Text("5.0".into()), V::Null]),
+        ] {
+            let r = rollup(&mut f, &target, expr);
+            assert_eq!(col(&f, &f.cos, &r), want, "{expr:?}");
+        }
+        // Read-only, and an expression the target can't take is refused.
+        let r = { let v = f.value.clone(); rollup(&mut f, &v, X::Sum) };
+        assert!(record_service::update_cell(&f.c, &f.cos.id, &f.co_ids[0], &r.id, V::Number(1.0)).is_err());
+        let o = O::Rollup { link_field_id: f.deals_link.id.clone(), lookup_field_id: f.won.id.clone(), expression: X::Sum, precision: 2 };
+        assert!(field_service::create_field(&mut f.c, &f.cos.id, None, T::Rollup, Some(o)).is_err());
+        let o = O::Lookup { link_field_id: f.company.id.clone(), lookup_field_id: f.value.id.clone() }; // value isn't in the linked table
+        assert!(field_service::create_field(&mut f.c, &f.deals.id, None, T::Lookup, Some(o)).is_err());
+    }
+
+    #[test]
+    fn filter_sort_and_select_lookup() {
+        let mut f = fx();
+        let sum = { let v = f.value.clone(); rollup(&mut f, &v, X::Sum) };
+        let view = view_service::default_view(&f.c, &f.cos.id).unwrap().id;
+        let names = |f: &Fx| -> Vec<String> {
+            record_service::list_records(&f.c, &f.cos.id, 0, 10, None).unwrap().iter().map(|r| r.cells[&f.cos.fields[0].id].as_text().to_string()).collect()
+        };
+        let cond = FilterCondition { field_id: sum.id.clone(), operator: FilterOperator::Gt, value: Some("10".into()) };
+        view_service::set_filter(&f.c, &view, Some(FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] })).unwrap();
+        assert_eq!(names(&f), ["Acme"]);
+        view_service::set_filter(&f.c, &view, None).unwrap();
+        view_service::set_sort(&f.c, &view, vec![SortItem { field_id: sum.id.clone(), order: SortOrder::Desc }]).unwrap();
+        assert_eq!(names(&f), ["Acme", "Beta", ""]);
+
+        // A single-select target comes back as the choice's name.
+        let ch = Choice { id: String::new(), name: "Hot".into(), color: "red".into() };
+        let stage = field_service::create_field(&mut f.c, &f.cos.id, None, T::SingleSelect, Some(O::Select { choices: vec![ch] })).unwrap();
+        let id = stage.choices()[0].id.clone();
+        record_service::update_cell(&f.c, &f.cos.id, &f.co_ids[0], &stage.id, V::Select(vec![id])).unwrap();
+        let lo = O::Lookup { link_field_id: f.company.id.clone(), lookup_field_id: stage.id.clone() };
+        let l = field_service::create_field(&mut f.c, &f.deals.id, None, T::Lookup, Some(lo)).unwrap();
+        assert_eq!(col(&f, &f.deals, &l)[0], V::Array(vec![V::Text("Hot".into())]));
+        let _ = (&f.industry, &f.deal_ids);
+    }
+
+    #[test]
+    fn broken_references_are_flagged() {
+        let mut f = fx();
+        let sum = { let v = f.value.clone(); rollup(&mut f, &v, X::Sum) };
+        let t = table_service::get_table(&f.c, &f.cos.id).unwrap();
+        assert!(!t.fields.iter().find(|x| x.id == sum.id).unwrap().has_error);
+        f.c.execute("DELETE FROM field WHERE id = ?1", [&f.value.id]).unwrap();
+        let t = table_service::get_table(&f.c, &f.cos.id).unwrap();
+        assert!(t.fields.iter().find(|x| x.id == sum.id).unwrap().has_error);
+        // The table still lists; the broken field reads as empty.
+        assert_eq!(col(&f, &f.cos, &sum), [V::Null, V::Null, V::Null]);
+    }
+}

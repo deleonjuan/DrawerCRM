@@ -19,6 +19,9 @@ pub fn ColumnHeader(field: FieldDto) -> Element {
         TableHead { class,
             div { class: "tg-col-inner", title: "{field.name}",
                 span { class: "tg-type", title: field_type_label(field.field_type), {field_type_glyph(field.field_type)} }
+                if field.has_error {
+                    span { class: "tg-warn", title: "The link or field this one depends on is missing", "⚠" }
+                }
                 EditableText {
                     value: field.name.clone(),
                     on_commit: move |name| {

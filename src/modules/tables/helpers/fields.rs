@@ -18,6 +18,8 @@ pub fn field_type_glyph(field_type: FieldType) -> &'static str {
         FieldType::Phone => "☎",
         FieldType::Url => "↗",
         FieldType::Link => "⇄",
+        FieldType::Lookup => "↳",
+        FieldType::Rollup => "Σ",
     }
 }
 
@@ -36,6 +38,8 @@ pub fn field_type_label(field_type: FieldType) -> &'static str {
         FieldType::Phone => "Phone",
         FieldType::Url => "URL",
         FieldType::Link => "Link to another table",
+        FieldType::Lookup => "Lookup",
+        FieldType::Rollup => "Rollup",
     }
 }
 

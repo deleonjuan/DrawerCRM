@@ -4,27 +4,30 @@ use std::collections::HashMap;
 
 use rusqlite::types::Value;
 
+use super::computed::{lit, Computed};
 use crate::models::{FieldOptions, FieldType, FilterCondition, FilterGroup, FilterItem, FilterOperator, SortOrder, ViewDto};
 use crate::server::repos::field_repo::FieldRow;
 use crate::server::repos::record_repo::ident;
 
-/// Link field id -> (foreign physical table, foreign primary column): what filter and sort need
+/// Link field id -> (foreign physical table, foreign title column): what filter and sort need
 /// to reach a link's title.
 pub type LinkTargets = HashMap<String, (String, String)>;
 
-pub fn link_targets(c: &rusqlite::Connection, fields: &[FieldRow]) -> crate::server::AppResult<LinkTargets> {
-    let mut out = HashMap::new();
-    for f in fields.iter().filter(|f| !f.dto.field_type.has_column()) {
-        let t = super::link_service::target(c, f)?;
-        out.insert(f.dto.id.clone(), (t.table.db_table_name, t.title_col));
-    }
-    Ok(out)
+/// What a query needs to know about link and computed fields (see `QueryCtx::load`).
+pub struct QueryCtx {
+    pub links: LinkTargets,
+    pub computed: HashMap<String, Computed>,
 }
 
-/// A generated id as an SQL string literal (ids are alphanumeric; anything else is a bug).
-fn lit(id: &str) -> String {
-    assert!(id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "unsafe id: {id}");
-    format!("'{id}'")
+impl QueryCtx {
+    pub fn load(c: &rusqlite::Connection, fields: &[FieldRow], main_table: &str) -> crate::server::AppResult<Self> {
+        let mut links = HashMap::new();
+        for f in fields.iter().filter(|f| f.dto.field_type == FieldType::Link) {
+            let t = super::link_service::target(c, f)?;
+            links.insert(f.dto.id.clone(), (t.table.db_table_name, t.title_col));
+        }
+        Ok(QueryCtx { links, computed: super::computed::build(c, fields, main_table)? })
+    }
 }
 
 pub struct RecordQuery {
@@ -36,10 +39,17 @@ pub struct RecordQuery {
 }
 
 /// `search` (if any) keeps rows where any visible column contains it, on top of the filter.
-pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &str, links: &LinkTargets) -> RecordQuery {
-    let ctx = Ctx { table: ident(table), links };
-    let cols: HashMap<&str, (String, FieldType)> =
-        fields.iter().map(|f| (f.dto.id.as_str(), (ident(&f.db_field_name), f.dto.field_type))).collect();
+pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &str, qc: &QueryCtx) -> RecordQuery {
+    let ctx = Ctx { table: ident(table), links: &qc.links, computed: &qc.computed };
+    // Computed fields stand in with their subquery; ones with broken references are left out.
+    let cols: HashMap<&str, (String, FieldType)> = fields
+        .iter()
+        .filter_map(|f| match qc.computed.get(&f.dto.id) {
+            Some(c) => Some((f.dto.id.as_str(), (format!("({})", c.sql), c.value_type()))),
+            None if f.dto.field_type.is_computed() => None,
+            None => Some((f.dto.id.as_str(), (ident(&f.db_field_name), f.dto.field_type))),
+        })
+        .collect();
     let mut params = Vec::new();
     let mut clauses: Vec<String> = view.filter.as_ref().and_then(|g| group_sql(g, &cols, &ctx, &mut params)).into_iter().collect();
     if let Some(q) = search.map(str::trim).filter(|q| !q.is_empty()) {
@@ -82,6 +92,11 @@ pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &
 fn sort_expr(f: &FieldRow, ctx: &Ctx) -> String {
     let col = ident(&f.db_field_name);
     match (f.dto.field_type, &f.dto.options) {
+        (t, _) if t.is_computed() => match ctx.computed.get(&f.dto.id) {
+            Some(c) if c.value_type() == FieldType::SingleLineText => format!("({}) COLLATE NOCASE", c.sql),
+            Some(c) => format!("({})", c.sql),
+            None => "__auto_number".into(),
+        },
         (FieldType::Link, _) => match ctx.links.get(&f.dto.id) {
             // The first linked record's title.
             Some((ft, fc)) => format!(
@@ -127,6 +142,7 @@ struct Ctx<'a> {
     /// Quoted physical table being queried (subqueries reach its row as `<table>.__id`).
     table: String,
     links: &'a LinkTargets,
+    computed: &'a HashMap<String, Computed>,
 }
 
 fn condition_sql(

@@ -8,7 +8,7 @@ mod table;
 mod view;
 
 pub use base::{BaseDto, BaseListItem};
-pub use field::{Choice, FieldDto, FieldOptions, FieldType, Relationship, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
+pub use field::{Choice, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
 pub use node::{NodeDto, NodeKind};
 pub use record::{CellValue, LinkRef, RecordDto};
 pub use space::SpaceDto;

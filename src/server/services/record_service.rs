@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rusqlite::types::Value;
 use rusqlite::Connection;
 
-use super::{link_service, record_query, require_table, view_service};
+use super::{computed, link_service, record_query, require_table, view_service};
 use crate::models::{CellValue, FieldDto, FieldType, RecordDto};
 use crate::server::constants::{MAX_PAGE_SIZE, MAX_TEXT_CHARS};
 use crate::server::repos::{field_repo, record_repo};
@@ -23,8 +23,9 @@ pub fn list_records(
     if search.is_some_and(|s| s.chars().count() > MAX_TEXT_CHARS) {
         return Err(AppError::Invalid("Search text is too long".into()));
     }
-    let links = record_query::link_targets(c, &fields)?;
-    let q = record_query::build(&view, &fields, search, &t.db_table_name, &links);
+    let ctx = record_query::QueryCtx::load(c, &fields, &t.db_table_name)?;
+    let q = record_query::build(&view, &fields, search, &t.db_table_name, &ctx);
+    let exprs: HashMap<String, String> = ctx.computed.iter().map(|(id, x)| (id.clone(), x.sql.clone())).collect();
     let mut records = record_repo::list(
         c,
         &t.db_table_name,
@@ -34,8 +35,15 @@ pub fn list_records(
         &q.order_sql,
         offset,
         limit.min(MAX_PAGE_SIZE),
+        &exprs,
     )?;
     link_service::fill(c, &fields, &mut records)?;
+    for r in &mut records {
+        for (id, x) in &ctx.computed {
+            let raw = r.cells.remove(id).unwrap_or(CellValue::Null);
+            r.cells.insert(id.clone(), computed::finish(x, raw));
+        }
+    }
     Ok(records)
 }
 
@@ -60,6 +68,9 @@ pub fn update_cell(
     let field = field_repo::get(c, field_id)?
         .filter(|f| f.dto.table_id == table_id)
         .ok_or(AppError::NotFound("field"))?;
+    if field.dto.field_type.is_computed() {
+        return Err(AppError::Invalid("Lookup and rollup fields are read-only".into()));
+    }
     if field.dto.field_type == FieldType::Link {
         let links = match value {
             CellValue::Links(l) => l,

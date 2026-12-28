@@ -27,6 +27,7 @@ pub fn AddColumn(table_id: String) -> Element {
             });
         }
     });
+    let fields = state.data.read().as_ref().map(|d| d.table.fields.clone()).unwrap_or_default();
     let base_id = state.data.read().as_ref().map(|d| d.table.base_id.clone()).unwrap_or_default();
 
     rsx! {
@@ -36,7 +37,7 @@ pub fn AddColumn(table_id: String) -> Element {
             title: "Add column",
             "aria-label": "Add column",
             onclick: move |_| {
-                drawer.open("Add field", None, rsx! { AddFieldForm { table_id: table_id.clone(), base_id: base_id.clone(), on_created } });
+                drawer.open("Add field", None, rsx! { AddFieldForm { table_id: table_id.clone(), base_id: base_id.clone(), fields: fields.clone(), on_created } });
             },
             "{ADD_COLUMN_LABEL}"
         }

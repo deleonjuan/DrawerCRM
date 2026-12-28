@@ -51,10 +51,18 @@ pub fn list(
     order_sql: &str,
     offset: u32,
     limit: u32,
+    computed: &HashMap<String, String>,
 ) -> rusqlite::Result<Vec<RecordDto>> {
     // Link fields have no column; the service fills them from `link_edge`.
-    let fields: Vec<&FieldRow> = fields.iter().filter(|f| f.dto.field_type.has_column()).collect();
-    let cols: String = fields.iter().map(|f| format!(", {}", ident(&f.db_field_name))).collect();
+    // A computed field selects its subquery (`computed`, by field id); one with broken references selects NULL.
+    let fields: Vec<&FieldRow> = fields.iter().filter(|f| f.dto.field_type != FieldType::Link).collect();
+    let cols: String = fields
+        .iter()
+        .map(|f| match f.dto.field_type.is_computed() {
+            true => format!(", ({})", computed.get(&f.dto.id).map_or("NULL", String::as_str)),
+            false => format!(", {}", ident(&f.db_field_name)),
+        })
+        .collect();
     let sql = format!("SELECT __id, __auto_number{cols} FROM {} {where_sql} {order_sql} LIMIT ? OFFSET ?", ident(table));
     let mut all = params;
     all.push(Value::Integer(limit.into()));
@@ -64,7 +72,8 @@ pub fn list(
         .query_map(params_from_iter(all), |r| {
             let mut cells = HashMap::new();
             for (i, f) in fields.iter().enumerate() {
-                let v = cell_from_sql(f.dto.field_type, r.get::<_, Value>(2 + i)?);
+                let raw = r.get::<_, Value>(2 + i)?;
+                let v = if f.dto.field_type.is_computed() { raw_cell(raw) } else { cell_from_sql(f.dto.field_type, raw) };
                 cells.insert(f.dto.id.clone(), v);
             }
             Ok(RecordDto { id: r.get(0)?, auto_number: r.get(1)?, cells })
@@ -155,4 +164,14 @@ pub fn search_titles(
     let mut st = c.prepare(&sql)?;
     let rows = st.query_map(params![search, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
     rows
+}
+
+/// A computed field's raw value; `computed::finish` gives it its type.
+fn raw_cell(v: Value) -> CellValue {
+    match v {
+        Value::Integer(i) => CellValue::Number(i as f64),
+        Value::Real(f) => CellValue::Number(f),
+        Value::Text(s) => CellValue::Text(s),
+        _ => CellValue::Null,
+    }
 }

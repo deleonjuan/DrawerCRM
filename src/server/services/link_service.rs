@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::Connection;
 
 use super::require_table;
-use crate::models::{CellValue, FieldOptions, LinkRef, RecordDto};
+use crate::models::{CellValue, FieldOptions, FieldType, LinkRef, RecordDto};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::table_repo::TableRow;
 use crate::server::repos::{link_repo, record_repo};
@@ -41,7 +41,7 @@ pub fn target(c: &Connection, f: &FieldRow) -> AppResult<Target> {
 /// per link field.
 pub fn fill(c: &Connection, fields: &[FieldRow], records: &mut [RecordDto]) -> AppResult<()> {
     let ids: Vec<String> = records.iter().map(|r| r.id.clone()).collect();
-    for f in fields.iter().filter(|f| !f.dto.field_type.has_column()) {
+    for f in fields.iter().filter(|f| f.dto.field_type == FieldType::Link) {
         let t = target(c, f)?;
         let edges = link_repo::edges_for(c, &f.dto.id, &ids)?;
         let to: Vec<String> = edges.iter().map(|(_, to)| to.clone()).collect::<HashSet<_>>().into_iter().collect();

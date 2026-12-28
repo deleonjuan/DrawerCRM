@@ -42,7 +42,15 @@ pub fn create_table(
 
 pub fn get_table(c: &Connection, table_id: &str) -> AppResult<TableDto> {
     let t = require_table(c, table_id)?;
-    let fields = field_repo::list(c, table_id)?.into_iter().map(|f| f.dto).collect();
+    let rows = field_repo::list(c, table_id)?;
+    let ok = super::computed::build(c, &rows, &t.db_table_name)?;
+    let fields = rows
+        .into_iter()
+        .map(|mut f| {
+            f.dto.has_error = f.dto.field_type.is_computed() && !ok.contains_key(&f.dto.id);
+            f.dto
+        })
+        .collect();
     Ok(TableDto { id: t.id, base_id: t.base_id, name: t.name, icon: t.icon, plugin_id: t.plugin_id, fields })
 }
 

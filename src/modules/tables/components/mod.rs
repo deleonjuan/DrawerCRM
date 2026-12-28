@@ -2,6 +2,7 @@ mod add_column;
 mod add_row;
 mod cell;
 mod column_header;
+mod computed_cell;
 mod add_field_form;
 mod grid;
 mod link_cell;

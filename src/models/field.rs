@@ -18,10 +18,12 @@ pub enum FieldType {
     Phone,
     Url,
     Link,
+    Lookup,
+    Rollup,
 }
 
 impl FieldType {
-    pub const ALL: [FieldType; 13] = [
+    pub const ALL: [FieldType; 15] = [
         FieldType::SingleLineText,
         FieldType::LongText,
         FieldType::Number,
@@ -35,6 +37,8 @@ impl FieldType {
         FieldType::Phone,
         FieldType::Url,
         FieldType::Link,
+        FieldType::Lookup,
+        FieldType::Rollup,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -52,6 +56,8 @@ impl FieldType {
             FieldType::Phone => "phone",
             FieldType::Url => "url",
             FieldType::Link => "link",
+            FieldType::Lookup => "lookup",
+            FieldType::Rollup => "rollup",
         }
     }
 
@@ -62,7 +68,7 @@ impl FieldType {
     /// Kind of value a cell holds (Teable: string | number | boolean | dateTime).
     pub fn cell_value_type(self) -> &'static str {
         match self {
-            FieldType::Number | FieldType::Currency | FieldType::Rating => "number",
+            FieldType::Number | FieldType::Currency | FieldType::Rating | FieldType::Rollup => "number",
             FieldType::Checkbox => "boolean",
             FieldType::Date => "dateTime",
             _ => "string",
@@ -78,9 +84,14 @@ impl FieldType {
         }
     }
 
-    /// False for link fields: their values live in `link_edge`, not in a column of the record table.
+    /// False for link fields (values in `link_edge`) and computed fields (worked out on read).
     pub fn has_column(self) -> bool {
-        self != FieldType::Link
+        !matches!(self, FieldType::Link | FieldType::Lookup | FieldType::Rollup)
+    }
+
+    /// Lookup and rollup: read-only, calculated from linked records.
+    pub fn is_computed(self) -> bool {
+        matches!(self, FieldType::Lookup | FieldType::Rollup)
     }
 
     /// Stored and compared as text (case-insensitively).
@@ -125,6 +136,10 @@ pub enum FieldOptions {
     Rating { max: u8 },
     /// `symmetric_field_id` is set by the server (the mirror field in the foreign table).
     /// `title_field_id`: which field of the foreign table names a linked record (its primary field when None).
+    /// Shows `lookup_field_id` of the records linked through `link_field_id`.
+    Lookup { link_field_id: String, lookup_field_id: String },
+    /// Aggregates `lookup_field_id` of the linked records; `precision` is for display.
+    Rollup { link_field_id: String, lookup_field_id: String, expression: RollupExpr, precision: u8 },
     Link {
         foreign_table_id: String,
         relationship: Relationship,
@@ -133,6 +148,82 @@ pub enum FieldOptions {
         #[serde(default)]
         title_field_id: Option<String>,
     },
+}
+
+/// Teable's rollup expression names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RollupExpr {
+    CountAll,
+    CountA,
+    CountDistinct,
+    Sum,
+    Average,
+    Min,
+    Max,
+    And,
+    Or,
+    ArrayJoin,
+}
+
+impl RollupExpr {
+    pub const ALL: [RollupExpr; 10] = [
+        RollupExpr::CountAll,
+        RollupExpr::CountA,
+        RollupExpr::CountDistinct,
+        RollupExpr::Sum,
+        RollupExpr::Average,
+        RollupExpr::Min,
+        RollupExpr::Max,
+        RollupExpr::And,
+        RollupExpr::Or,
+        RollupExpr::ArrayJoin,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RollupExpr::CountAll => "countAll",
+            RollupExpr::CountA => "counta",
+            RollupExpr::CountDistinct => "countDistinct",
+            RollupExpr::Sum => "sum",
+            RollupExpr::Average => "average",
+            RollupExpr::Min => "min",
+            RollupExpr::Max => "max",
+            RollupExpr::And => "and",
+            RollupExpr::Or => "or",
+            RollupExpr::ArrayJoin => "arrayJoin",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.as_str() == s)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RollupExpr::CountAll => "Count (all linked records)",
+            RollupExpr::CountA => "Count (not empty)",
+            RollupExpr::CountDistinct => "Count (unique)",
+            RollupExpr::Sum => "Sum",
+            RollupExpr::Average => "Average",
+            RollupExpr::Min => "Min",
+            RollupExpr::Max => "Max",
+            RollupExpr::And => "All checked",
+            RollupExpr::Or => "Any checked",
+            RollupExpr::ArrayJoin => "Join values",
+        }
+    }
+
+    /// Can this aggregate a field of type `t`?
+    pub fn accepts(self, t: FieldType) -> bool {
+        match self {
+            RollupExpr::CountAll | RollupExpr::CountA | RollupExpr::CountDistinct => true,
+            RollupExpr::Sum | RollupExpr::Average => t.is_numeric(),
+            RollupExpr::Min | RollupExpr::Max => t.is_numeric() || t == FieldType::Date,
+            RollupExpr::And | RollupExpr::Or => t == FieldType::Checkbox,
+            RollupExpr::ArrayJoin => t.is_text() || t.is_numeric(),
+        }
+    }
 }
 
 /// Teable's relationship names. Read from this field's side: `ManyOne` = each record here links
@@ -194,6 +285,9 @@ pub struct FieldDto {
     pub options: Option<FieldOptions>,
     pub is_primary: bool,
     pub order: f64,
+    /// A lookup or rollup whose link or target field is gone.
+    #[serde(default)]
+    pub has_error: bool,
 }
 
 impl FieldDto {
@@ -229,6 +323,7 @@ impl FieldDto {
                 format!("{v:.p$}{}", if *percent { "%" } else { "" }, p = *precision as usize)
             }
             Some(FieldOptions::Currency { symbol, precision }) => format!("{symbol}{v:.p$}", p = *precision as usize),
+            Some(FieldOptions::Rollup { precision, .. }) => format!("{v:.p$}", p = *precision as usize),
             _ => v.to_string(),
         }
     }

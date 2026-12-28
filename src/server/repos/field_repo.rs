@@ -30,6 +30,7 @@ fn from_row(r: &Row) -> rusqlite::Result<FieldRow> {
             options,
             is_primary: r.get(4)?,
             order: r.get(5)?,
+            has_error: false,
         },
         db_field_name: r.get(6)?,
     })
@@ -64,7 +65,7 @@ pub fn insert(
         ],
     )?;
     Ok(FieldRow {
-        dto: FieldDto { id, table_id: table_id.into(), name: name.into(), field_type, options, is_primary, order },
+        dto: FieldDto { id, table_id: table_id.into(), name: name.into(), field_type, options, is_primary, order, has_error: false },
         db_field_name,
     })
 }

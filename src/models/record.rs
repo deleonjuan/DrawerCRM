@@ -15,6 +15,8 @@ pub enum CellValue {
     Select(Vec<String>),
     /// Linked records. Clients send ids only; the server fills `title` (the foreign primary field).
     Links(Vec<LinkRef>),
+    /// A lookup's values, one per linked record.
+    Array(Vec<CellValue>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -46,6 +48,13 @@ impl CellValue {
     pub fn as_links(&self) -> &[LinkRef] {
         match self {
             CellValue::Links(v) => v,
+            _ => &[],
+        }
+    }
+
+    pub fn as_array(&self) -> &[CellValue] {
+        match self {
+            CellValue::Array(v) => v,
             _ => &[],
         }
     }

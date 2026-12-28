@@ -81,3 +81,7 @@
 .grid-link-edit:hover { color: #fff; }
 .tg-chip { text-decoration: none; }
 .tg-pick-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; padding: 4px 0; }
+
+/* Lookup / rollup: read-only */
+.grid-readonly { color: rgba(255,255,255,.85); cursor: default; }
+.tg-warn { color: #f5b301; font-size: 12px; cursor: help; }
