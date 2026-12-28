@@ -85,3 +85,9 @@
 /* Lookup / rollup: read-only */
 .grid-readonly { color: rgba(255,255,255,.85); cursor: default; }
 .tg-warn { color: #f5b301; font-size: 12px; cursor: help; }
+
+/* Formula editor (in the Add field drawer) */
+.af-formula { height: auto; padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; resize: vertical; }
+.af-echo { margin: 0; padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,.05); font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: pre-wrap; }
+.af-echo mark { background: none; color: #ff6b6b; text-decoration: underline wavy #ff6b6b; }
+.af-hint { margin: 0; color: rgba(255,255,255,.55); font-size: 12px; }

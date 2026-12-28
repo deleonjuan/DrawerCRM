@@ -175,3 +175,13 @@ fn raw_cell(v: Value) -> CellValue {
         _ => CellValue::Null,
     }
 }
+
+/// Raw value of `expr` (a parenthesised SQL expression) for the table's first record; None when it has no rows.
+pub fn eval_first(c: &Connection, table: &str, expr: &str) -> rusqlite::Result<Option<CellValue>> {
+    let sql = format!("SELECT {expr} FROM {} ORDER BY __auto_number LIMIT 1", ident(table));
+    match c.query_row(&sql, [], |r| r.get::<_, Value>(0)) {
+        Ok(v) => Ok(Some(raw_cell(v))),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e),
+    }
+}

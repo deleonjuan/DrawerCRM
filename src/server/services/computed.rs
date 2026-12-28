@@ -6,27 +6,36 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 
 use super::link_service;
-use crate::models::{CellValue, FieldDto, FieldOptions, FieldType, RollupExpr};
+use super::formula;
+use crate::models::{CellValue, FieldDto, FieldOptions, FieldType, ResultType, RollupExpr};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::record_repo::ident;
 use crate::server::AppResult;
 
 pub struct Computed {
-    /// The subquery, ready to put in parentheses.
+    /// The expression, ready to put in parentheses.
     pub sql: String,
-    /// The linked table's field being looked up or aggregated.
-    pub target: FieldDto,
-    /// None for a lookup.
-    pub rollup: Option<RollupExpr>,
+    pub kind: Kind,
+}
+
+pub enum Kind {
+    /// The linked table's field being looked up.
+    Lookup(FieldDto),
+    Rollup(RollupExpr, FieldDto),
+    Formula(ResultType),
 }
 
 impl Computed {
     /// What filters and sorts treat the value as.
     pub fn value_type(&self) -> FieldType {
-        match self.rollup {
-            None | Some(RollupExpr::ArrayJoin) => FieldType::SingleLineText,
-            Some(RollupExpr::Min | RollupExpr::Max) if self.target.field_type == FieldType::Date => FieldType::Date,
-            Some(_) => FieldType::Number,
+        match &self.kind {
+            Kind::Lookup(_) | Kind::Rollup(RollupExpr::ArrayJoin, _) => FieldType::SingleLineText,
+            Kind::Rollup(RollupExpr::Min | RollupExpr::Max, t) if t.field_type == FieldType::Date => FieldType::Date,
+            Kind::Rollup(..) => FieldType::Number,
+            Kind::Formula(ResultType::Number) => FieldType::Number,
+            Kind::Formula(ResultType::Text) => FieldType::SingleLineText,
+            Kind::Formula(ResultType::Bool) => FieldType::Checkbox,
+            Kind::Formula(ResultType::Date) => FieldType::Date,
         }
     }
 }
@@ -85,10 +94,15 @@ pub fn resolve(c: &Connection, f: &FieldDto, fields: &[FieldRow], main_table: &s
         Some(RollupExpr::Or) => format!("SELECT MAX(COALESCE({col}, 0)) FROM {from}"),
         Some(RollupExpr::ArrayJoin) => ordered("group_concat(v, ', ')"),
     };
-    Ok(Some(Computed { sql, target: target.dto, rollup }))
+    let kind = match rollup {
+        None => Kind::Lookup(target.dto),
+        Some(e) => Kind::Rollup(e, target.dto),
+    };
+    Ok(Some(Computed { sql, kind }))
 }
 
-/// Every resolvable computed field of the table, by field id.
+/// Every computed field of the table that still resolves, by field id. Lookups and rollups first,
+/// since formulas may refer to them.
 pub fn build(c: &Connection, fields: &[FieldRow], main_table: &str) -> AppResult<HashMap<String, Computed>> {
     let mut out = HashMap::new();
     for f in fields.iter().filter(|f| f.dto.field_type.is_computed()) {
@@ -96,16 +110,26 @@ pub fn build(c: &Connection, fields: &[FieldRow], main_table: &str) -> AppResult
             out.insert(f.dto.id.clone(), x);
         }
     }
+    for f in fields.iter().filter(|f| f.dto.field_type == FieldType::Formula) {
+        let Some(FieldOptions::Formula { expression, .. }) = &f.dto.options else { continue };
+        let done = formula::compile(expression, &formula::Scope { fields, computed: &out }, Some(&f.dto.id));
+        if let Ok(d) = done {
+            out.insert(f.dto.id.clone(), Computed { sql: d.sql, kind: Kind::Formula(d.result_type) });
+        }
+    }
     Ok(out)
 }
 
-/// The repo hands back the subquery's raw value (null, number or text); this gives it its type.
+/// The repo hands back the expression's raw value (null, number or text); this gives it its type.
 pub fn finish(comp: &Computed, raw: CellValue) -> CellValue {
-    match (comp.rollup, raw) {
+    match (&comp.kind, raw) {
         (_, CellValue::Null) => CellValue::Null,
-        (None, CellValue::Text(json)) => lookup_values(&comp.target, &json),
-        (Some(RollupExpr::And | RollupExpr::Or), CellValue::Number(n)) => CellValue::Bool(n != 0.0),
-        (Some(RollupExpr::Min | RollupExpr::Max), CellValue::Text(s)) if comp.target.field_type == FieldType::Date => CellValue::Date(s),
+        (Kind::Lookup(target), CellValue::Text(json)) => lookup_values(target, &json),
+        (Kind::Rollup(RollupExpr::And | RollupExpr::Or, _), CellValue::Number(n)) => CellValue::Bool(n != 0.0),
+        (Kind::Rollup(RollupExpr::Min | RollupExpr::Max, t), CellValue::Text(s)) if t.field_type == FieldType::Date => CellValue::Date(s),
+        (Kind::Formula(ResultType::Bool), CellValue::Number(n)) => CellValue::Bool(n != 0.0),
+        (Kind::Formula(ResultType::Date), CellValue::Text(s)) => CellValue::Date(s),
+        (Kind::Formula(ResultType::Text), CellValue::Number(n)) => CellValue::Text(n.to_string()),
         (_, v) => v,
     }
 }

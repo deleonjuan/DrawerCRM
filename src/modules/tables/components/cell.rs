@@ -15,7 +15,7 @@ pub fn Cell(table_id: String, record_id: String, field: FieldDto, value: CellVal
     match field.field_type {
         FieldType::Checkbox => rsx! { CheckboxCell { table_id, record_id, field_id: field.id, value } },
         FieldType::Rating => rsx! { RatingCell { table_id, record_id, field, value } },
-        FieldType::Lookup | FieldType::Rollup => rsx! { ComputedCell { field, value } },
+        FieldType::Lookup | FieldType::Rollup | FieldType::Formula => rsx! { ComputedCell { field, value } },
         FieldType::Link => rsx! { LinkCell { table_id, record_id, field, value } },
         FieldType::SingleSelect | FieldType::MultipleSelect => rsx! { SelectCell { table_id, record_id, field, value } },
         _ => rsx! { TextCell { table_id, record_id, field, value } },

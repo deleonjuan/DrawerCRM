@@ -96,7 +96,7 @@ pub fn FilterConditionRow(path: Vec<usize>, index: usize, condition: FilterCondi
     let fd = use_context::<FilterDraft>();
     let fields = fd.state.data.read().as_ref().map(|d| d.table.fields.clone()).unwrap_or_default();
     let field = fields.iter().find(|f| f.id == condition.field_id).cloned();
-    let field_type = field.as_ref().map(|f| f.field_type);
+    let field_type = field.as_ref().map(|f| f.filter_type());
     let operators = field_type.map(FilterOperator::for_type).unwrap_or(&[]);
     let value = condition.value.clone().unwrap_or_default();
     let condition_many = condition.operator.takes_many();
@@ -111,7 +111,7 @@ pub fn FilterConditionRow(path: Vec<usize>, index: usize, condition: FilterCondi
                 aria_label: "Field",
                 onchange: move |e| {
                     let id = e.value();
-                    let new_type = fields.iter().find(|f| f.id == id).map(|f| f.field_type);
+                    let new_type = fields.iter().find(|f| f.id == id).map(|f| f.filter_type());
                     let p = p_field.clone();
                     fd.edit(true, |g| {
                         if let Some(c) = filter_tree::condition_mut(g, &p, index) {

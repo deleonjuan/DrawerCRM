@@ -2,6 +2,7 @@
 pub mod base_service;
 pub mod computed;
 pub mod field_service;
+mod formula;
 pub mod link_service;
 mod names;
 pub mod space_service;

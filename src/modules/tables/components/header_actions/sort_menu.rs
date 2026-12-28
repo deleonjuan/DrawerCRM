@@ -94,7 +94,7 @@ pub fn SortMenu() -> Element {
                                 }
                             },
                             {
-                                let ft = fields.iter().find(|f| f.id == item.field_id).map(|f| f.field_type);
+                                let ft = fields.iter().find(|f| f.id == item.field_id).map(|f| f.filter_type());
                                 rsx! {
                                     for order in [SortOrder::Asc, SortOrder::Desc] {
                                         option { value: order.as_str(), selected: order == item.order,

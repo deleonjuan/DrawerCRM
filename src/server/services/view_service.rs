@@ -35,7 +35,7 @@ fn clean_group(group: &mut FilterGroup, fields: &[FieldRow]) -> AppResult<()> {
         match item {
             FilterItem::Condition(cond) => {
                 let f = field(fields, &cond.field_id)?;
-                if !FilterOperator::for_type(f.dto.field_type).contains(&cond.operator) {
+                if !FilterOperator::for_type(f.dto.filter_type()).contains(&cond.operator) {
                     return Err(AppError::Invalid(format!("\"{}\" can't be used on {}", cond.operator.label(), f.dto.name)));
                 }
                 if !cond.operator.needs_value() {

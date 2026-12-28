@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::CellValue;
+
 /// Column type. Stored as Teable's string name, so later types add an arm without touching data.
 /// Every `match` on this enum is a place a new type plugs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,10 +22,11 @@ pub enum FieldType {
     Link,
     Lookup,
     Rollup,
+    Formula,
 }
 
 impl FieldType {
-    pub const ALL: [FieldType; 15] = [
+    pub const ALL: [FieldType; 16] = [
         FieldType::SingleLineText,
         FieldType::LongText,
         FieldType::Number,
@@ -39,6 +42,7 @@ impl FieldType {
         FieldType::Link,
         FieldType::Lookup,
         FieldType::Rollup,
+        FieldType::Formula,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -58,6 +62,7 @@ impl FieldType {
             FieldType::Link => "link",
             FieldType::Lookup => "lookup",
             FieldType::Rollup => "rollup",
+            FieldType::Formula => "formula",
         }
     }
 
@@ -86,12 +91,12 @@ impl FieldType {
 
     /// False for link fields (values in `link_edge`) and computed fields (worked out on read).
     pub fn has_column(self) -> bool {
-        !matches!(self, FieldType::Link | FieldType::Lookup | FieldType::Rollup)
+        !matches!(self, FieldType::Link | FieldType::Lookup | FieldType::Rollup | FieldType::Formula)
     }
 
-    /// Lookup and rollup: read-only, calculated from linked records.
+    /// Lookup, rollup and formula: read-only, worked out on read.
     pub fn is_computed(self) -> bool {
-        matches!(self, FieldType::Lookup | FieldType::Rollup)
+        matches!(self, FieldType::Lookup | FieldType::Rollup | FieldType::Formula)
     }
 
     /// Stored and compared as text (case-insensitively).
@@ -140,6 +145,9 @@ pub enum FieldOptions {
     Lookup { link_field_id: String, lookup_field_id: String },
     /// Aggregates `lookup_field_id` of the linked records; `precision` is for display.
     Rollup { link_field_id: String, lookup_field_id: String, expression: RollupExpr, precision: u8 },
+    /// `expression` is stored with field ids (`{fldAbc}`) so renaming a field never breaks it; the
+    /// editor shows names. `precision` None shows the number as is.
+    Formula { expression: String, result_type: ResultType, precision: Option<u8> },
     Link {
         foreign_table_id: String,
         relationship: Relationship,
@@ -148,6 +156,41 @@ pub enum FieldOptions {
         #[serde(default)]
         title_field_id: Option<String>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResultType {
+    Number,
+    Text,
+    Bool,
+    Date,
+}
+
+impl ResultType {
+    pub fn label(self) -> &'static str {
+        match self {
+            ResultType::Number => "number",
+            ResultType::Text => "text",
+            ResultType::Bool => "true/false",
+            ResultType::Date => "date",
+        }
+    }
+}
+
+/// Where and why a formula doesn't compile (`position` counts characters of the text given).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FormulaError {
+    pub message: String,
+    pub position: usize,
+}
+
+/// The editor's live answer: the result type and a preview from the first record, or the error.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FormulaCheck {
+    pub result_type: Option<ResultType>,
+    pub preview: Option<CellValue>,
+    pub error: Option<FormulaError>,
 }
 
 /// Teable's rollup expression names.
@@ -305,6 +348,19 @@ impl FieldDto {
         }
     }
 
+    /// The type filters and sorts treat this field as: a formula acts as its result type.
+    pub fn filter_type(&self) -> FieldType {
+        match &self.options {
+            Some(FieldOptions::Formula { result_type, .. }) => match result_type {
+                ResultType::Number => FieldType::Number,
+                ResultType::Text => FieldType::SingleLineText,
+                ResultType::Bool => FieldType::Checkbox,
+                ResultType::Date => FieldType::Date,
+            },
+            _ => self.field_type,
+        }
+    }
+
     pub fn include_time(&self) -> bool {
         matches!(self.options, Some(FieldOptions::Date { include_time: true }))
     }
@@ -324,6 +380,7 @@ impl FieldDto {
             }
             Some(FieldOptions::Currency { symbol, precision }) => format!("{symbol}{v:.p$}", p = *precision as usize),
             Some(FieldOptions::Rollup { precision, .. }) => format!("{v:.p$}", p = *precision as usize),
+            Some(FieldOptions::Formula { precision: Some(p), .. }) => format!("{v:.p$}", p = *p as usize),
             _ => v.to_string(),
         }
     }

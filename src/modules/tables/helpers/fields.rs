@@ -20,6 +20,7 @@ pub fn field_type_glyph(field_type: FieldType) -> &'static str {
         FieldType::Link => "⇄",
         FieldType::Lookup => "↳",
         FieldType::Rollup => "Σ",
+        FieldType::Formula => "ƒ",
     }
 }
 
@@ -40,6 +41,7 @@ pub fn field_type_label(field_type: FieldType) -> &'static str {
         FieldType::Link => "Link to another table",
         FieldType::Lookup => "Lookup",
         FieldType::Rollup => "Rollup",
+        FieldType::Formula => "Formula",
     }
 }
 

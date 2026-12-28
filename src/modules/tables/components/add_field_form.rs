@@ -1,10 +1,47 @@
 use dioxus::prelude::*;
 
 use crate::components::button::{Button, ButtonVariant};
-use crate::models::{Choice, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
+use crate::models::{Choice, FieldDto, FieldOptions, FieldType, Relationship, ResultType, RollupExpr, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
 use crate::modules::layout::use_drawer;
 use crate::modules::tables::helpers::{field_type_glyph, field_type_label};
-use crate::modules::tables::queries::{create_field, get_table, list_base_tables};
+use crate::modules::tables::queries::{check_formula, create_field, get_table, list_base_tables};
+
+/// Formula functions with a one-line help each, for the "Insert function" list.
+const FUNCTIONS: &[(&str, &str)] = &[
+    ("IF", "IF(condition, then, else)"),
+    ("SWITCH", "SWITCH(value, match1, result1, …, default)"),
+    ("AND", "AND(a, b, …)"),
+    ("OR", "OR(a, b, …)"),
+    ("NOT", "NOT(a)"),
+    ("BLANK", "BLANK() — an empty value"),
+    ("IS_ERROR", "IS_ERROR(x) — true when x couldn't be calculated"),
+    ("SUM", "SUM(a, b, …)"),
+    ("AVERAGE", "AVERAGE(a, b, …)"),
+    ("MIN", "MIN(a, b, …)"),
+    ("MAX", "MAX(a, b, …)"),
+    ("ROUND", "ROUND(x, places)"),
+    ("CEILING", "CEILING(x)"),
+    ("FLOOR", "FLOOR(x)"),
+    ("ABS", "ABS(x)"),
+    ("VALUE", "VALUE(text) — text to number"),
+    ("CONCATENATE", "CONCATENATE(a, b, …)"),
+    ("LEN", "LEN(text)"),
+    ("UPPER", "UPPER(text)"),
+    ("LOWER", "LOWER(text)"),
+    ("TRIM", "TRIM(text)"),
+    ("LEFT", "LEFT(text, count)"),
+    ("RIGHT", "RIGHT(text, count)"),
+    ("MID", "MID(text, start, count)"),
+    ("SUBSTITUTE", "SUBSTITUTE(text, old, new)"),
+    ("FIND", "FIND(needle, text) — position, 0 if missing"),
+    ("TODAY", "TODAY()"),
+    ("NOW", "NOW()"),
+    ("YEAR", "YEAR(date)"),
+    ("MONTH", "MONTH(date)"),
+    ("DAY", "DAY(date)"),
+    ("DATETIME_DIFF", "DATETIME_DIFF(date1, date2, \"day\")"),
+    ("DATEADD", "DATEADD(date, count, \"day\")"),
+];
 
 /// Body of the "Add field" drawer: name, type and that type's options. Save creates the column.
 #[component]
@@ -25,6 +62,8 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
     let mut symmetric = use_signal(|| true);
     let mut title_field = use_signal(String::new);
     let mut link_field = use_signal(String::new);
+    let mut expression = use_signal(String::new);
+    let mut formula_places = use_signal(String::new);
     let mut target = use_signal(String::new);
     let mut expr = use_signal(|| RollupExpr::Sum);
     let link_fields: Vec<FieldDto> = fields.iter().filter(|f| f.field_type == FieldType::Link).cloned().collect();
@@ -68,6 +107,19 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
         let c = candidates();
         c.iter().find(|f| f.id == target()).or(c.first()).map(|f| f.id.clone())
     };
+    // Live check of the formula: its type, the first record's value, or what's wrong and where.
+    let formula_table = table_id.clone();
+    let checked = use_resource(move || {
+        let (t, e, on) = (formula_table.clone(), expression(), ft() == FieldType::Formula);
+        async move {
+            if on && !e.trim().is_empty() { check_formula(t, e).await.ok() } else { None }
+        }
+    });
+    let insertable: Vec<FieldDto> = fields
+        .iter()
+        .filter(|f| !matches!(f.field_type, FieldType::Link | FieldType::Lookup | FieldType::MultipleSelect))
+        .cloned()
+        .collect();
     let foreign_table = use_resource(move || async move {
         match chosen() {
             Some(id) => get_table(id).await.ok(),
@@ -89,6 +141,17 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
                     .map(|(i, name)| Choice { id: String::new(), name, color: CHOICE_COLORS[i % CHOICE_COLORS.len()].into() })
                     .collect(),
             }),
+            FieldType::Formula => {
+                if expression().trim().is_empty() {
+                    error.set(Some("Write the formula".into()));
+                    return;
+                }
+                Some(FieldOptions::Formula {
+                    expression: expression(),
+                    result_type: ResultType::Text, // the server works out the real one
+                    precision: formula_places().trim().parse().ok(),
+                })
+            }
             FieldType::Lookup | FieldType::Rollup => {
                 let (Some(link), Some(lookup_field_id)) = (chosen_link(), chosen_target()) else {
                     error.set(Some("Choose a link field and a field to show".into()));
@@ -158,16 +221,94 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
                         key: "{t.as_str()}",
                         value: t.as_str(),
                         selected: t == ft(),
-                        disabled: t.is_computed() && link_fields.is_empty(),
+                        disabled: matches!(t, FieldType::Lookup | FieldType::Rollup) && link_fields.is_empty(),
                         "{field_type_glyph(t)}  {field_type_label(t)}"
-                        if t.is_computed() && link_fields.is_empty() {
+                        if matches!(t, FieldType::Lookup | FieldType::Rollup) && link_fields.is_empty() {
                             " (add a link field first)"
                         }
                     }
                 }
             }
 
-            if ft().is_computed() {
+            if ft() == FieldType::Formula {
+                label { class: "af-label", "Formula" }
+                textarea {
+                    class: "tb-input af-formula",
+                    rows: "5",
+                    spellcheck: "false",
+                    placeholder: "{{Price}} * {{Qty}}",
+                    value: "{expression}",
+                    oninput: move |e| expression.set(e.value()),
+                }
+                select {
+                    class: "tb-select",
+                    aria_label: "Insert field",
+                    onchange: move |e| {
+                        let name = e.value();
+                        if !name.is_empty() {
+                            expression.write().push_str(&format!("{{{name}}}"));
+                        }
+                    },
+                    option { value: "", selected: true, "Insert field…" }
+                    for f in insertable.iter().cloned() {
+                        option { key: "{f.id}", value: "{f.name}", "{field_type_glyph(f.field_type)}  {f.name}" }
+                    }
+                }
+                select {
+                    class: "tb-select",
+                    aria_label: "Insert function",
+                    onchange: move |e| {
+                        let name = e.value();
+                        if !name.is_empty() {
+                            expression.write().push_str(&format!("{name}("));
+                        }
+                    },
+                    option { value: "", selected: true, "Insert function…" }
+                    for (name, help) in FUNCTIONS.iter().copied() {
+                        option { key: "{name}", value: "{name}", "{help}" }
+                    }
+                }
+                match checked.read().clone().flatten() {
+                    Some(c) => rsx! {
+                        if let Some(e) = c.error {
+                            p { class: "af-error", role: "alert", "{e.message} (character {e.position + 1})" }
+                            pre { class: "af-echo",
+                                {
+                                    let chars: Vec<char> = expression().chars().collect();
+                                    let at = e.position.min(chars.len());
+                                    let end = (at..chars.len()).find(|&i| chars[i].is_whitespace()).unwrap_or(chars.len()).max((at + 1).min(chars.len()));
+                                    rsx! {
+                                        "{chars[..at].iter().collect::<String>()}"
+                                        mark { "{chars[at..end].iter().collect::<String>()}" }
+                                        "{chars[end..].iter().collect::<String>()}"
+                                    }
+                                }
+                            }
+                        } else if let Some(t) = c.result_type {
+                            p { class: "af-hint",
+                                "Result: {t.label()}"
+                                if let Some(v) = c.preview {
+                                    " · first record: "
+                                    code { "{preview_text(&v)}" }
+                                }
+                            }
+                        }
+                    },
+                    None => rsx! {},
+                }
+                label { class: "af-label", "Decimal places (optional)" }
+                input {
+                    class: "tb-input",
+                    r#type: "number",
+                    min: "0",
+                    max: "{MAX_PRECISION}",
+                    placeholder: "as calculated",
+                    value: "{formula_places}",
+                    oninput: move |e| formula_places.set(e.value()),
+                }
+                p { class: "af-hint", "A calculation that fails (like dividing by zero) shows as empty." }
+            }
+            if matches!(ft(), FieldType::Lookup | FieldType::Rollup) {
                 label { class: "af-label", "Through link field" }
                 select {
                     class: "tb-select",
@@ -333,5 +474,15 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
                 Button { disabled: busy(), onclick: save, "Save" }
             }
         }
+    }
+}
+
+fn preview_text(v: &crate::models::CellValue) -> String {
+    use crate::models::CellValue as V;
+    match v {
+        V::Text(s) | V::Date(s) => s.clone(),
+        V::Number(n) => n.to_string(),
+        V::Bool(b) => b.to_string(),
+        _ => "(empty)".into(),
     }
 }

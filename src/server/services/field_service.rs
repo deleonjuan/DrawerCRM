@@ -95,6 +95,9 @@ pub fn create_field(
     if field_type == FieldType::Link {
         return create_link_field(c, table_id, &table.db_table_name, &table.base_id, &table.name, name, options);
     }
+    if field_type == FieldType::Formula {
+        return create_formula_field(c, table_id, &table.db_table_name, name, options);
+    }
     if field_type.is_computed() {
         return create_computed_field(c, table_id, &table.db_table_name, name, field_type, options);
     }
@@ -203,4 +206,37 @@ fn create_computed_field(
     let row = add_field(&tx, table_id, db_table_name, &name, field_type, Some(options), false)?;
     tx.commit()?;
     Ok(row.dto)
+}
+
+/// Compiles the formula first and only then adds the field; it stores the expression with field ids.
+fn create_formula_field(
+    c: &mut Connection,
+    table_id: &str,
+    db_table_name: &str,
+    name: String,
+    options: Option<FieldOptions>,
+) -> AppResult<FieldDto> {
+    let Some(FieldOptions::Formula { expression, precision, .. }) = options else {
+        return Err(AppError::Invalid("Write the formula".into()));
+    };
+    if precision.is_some_and(|p| p > MAX_PRECISION) {
+        return Err(AppError::Invalid(format!("Precision can be 0 to {MAX_PRECISION}")));
+    }
+    let fields = field_repo::list(c, table_id)?;
+    let computed = super::computed::build(c, &fields, db_table_name)?;
+    let done = super::formula::compile(&expression, &super::formula::Scope { fields: &fields, computed: &computed }, None)
+        .map_err(|e| AppError::Invalid(format!("{} (at character {})", e.message, e.position + 1)))?;
+    let options = FieldOptions::Formula { expression: done.canonical, result_type: done.result_type, precision };
+    let tx = c.transaction()?;
+    let row = add_field(&tx, table_id, db_table_name, &name, FieldType::Formula, Some(options), false)?;
+    tx.commit()?;
+    Ok(row.dto)
+}
+
+/// Live answer for the formula editor.
+pub fn check_formula(c: &Connection, table_id: &str, expression: &str) -> AppResult<crate::models::FormulaCheck> {
+    let table = require_table(c, table_id)?;
+    let fields = field_repo::list(c, table_id)?;
+    let computed = super::computed::build(c, &fields, &table.db_table_name)?;
+    super::formula::check(c, &table.db_table_name, &fields, &computed, expression)
 }
