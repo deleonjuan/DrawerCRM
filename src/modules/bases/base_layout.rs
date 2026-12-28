@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use super::queries::open_base;
 use crate::models::BaseDto;
+use crate::modules::layout::{provide_drawer, DrawerHost};
 use crate::modules::sidebar::{provide_node_tree, provide_sidebar_selection, Sidebar};
 use crate::routes::Route;
 
@@ -33,6 +34,7 @@ pub fn BaseLayout(base_id: String) -> Element {
 #[component]
 fn BaseShell(base_id: String) -> Element {
     provide_sidebar_selection();
+    provide_drawer();
     provide_node_tree(base_id.clone());
     let base = use_resource(move || open_base(base_id.clone()));
     use_context_provider(|| CurrentBase(base));
@@ -41,6 +43,7 @@ fn BaseShell(base_id: String) -> Element {
         div { id: "layout",
             Sidebar {}
             main { id: "content", Outlet::<Route> {} }
+            DrawerHost {}
         }
     }
 }
