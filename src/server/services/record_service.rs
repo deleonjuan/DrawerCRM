@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rusqlite::types::Value;
 use rusqlite::Connection;
 
-use super::{record_query, require_table, view_service};
+use super::{link_service, record_query, require_table, view_service};
 use crate::models::{CellValue, FieldDto, FieldType, RecordDto};
 use crate::server::constants::{MAX_PAGE_SIZE, MAX_TEXT_CHARS};
 use crate::server::repos::{field_repo, record_repo};
@@ -23,8 +23,9 @@ pub fn list_records(
     if search.is_some_and(|s| s.chars().count() > MAX_TEXT_CHARS) {
         return Err(AppError::Invalid("Search text is too long".into()));
     }
-    let q = record_query::build(&view, &fields, search);
-    Ok(record_repo::list(
+    let links = record_query::link_targets(c, &fields)?;
+    let q = record_query::build(&view, &fields, search, &t.db_table_name, &links);
+    let mut records = record_repo::list(
         c,
         &t.db_table_name,
         &fields,
@@ -33,7 +34,9 @@ pub fn list_records(
         &q.order_sql,
         offset,
         limit.min(MAX_PAGE_SIZE),
-    )?)
+    )?;
+    link_service::fill(c, &fields, &mut records)?;
+    Ok(records)
 }
 
 pub fn create_record(c: &Connection, table_id: &str) -> AppResult<RecordDto> {
@@ -57,6 +60,17 @@ pub fn update_cell(
     let field = field_repo::get(c, field_id)?
         .filter(|f| f.dto.table_id == table_id)
         .ok_or(AppError::NotFound("field"))?;
+    if field.dto.field_type == FieldType::Link {
+        let links = match value {
+            CellValue::Links(l) => l,
+            CellValue::Null => vec![],
+            _ => return Err(AppError::Invalid("That value doesn't fit this field".into())),
+        };
+        let tx = c.unchecked_transaction()?;
+        let stored = link_service::set_links(&tx, &t, &field, record_id, links)?;
+        tx.commit()?;
+        return Ok(stored);
+    }
     let (stored, sql) = normalize(&field.dto, value)?;
     if record_repo::update_cell(c, &t.db_table_name, record_id, &field.db_field_name, sql)? == 0 {
         return Err(AppError::NotFound("record"));

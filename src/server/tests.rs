@@ -505,3 +505,159 @@ mod field_types {
         })).is_err());
     }
 }
+
+mod links {
+    use super::setup;
+    use crate::models::{
+        CellValue as V, Conjunction, FieldDto, FieldOptions, FieldType, FilterCondition, FilterGroup, FilterItem,
+        FilterOperator, LinkRef, Relationship, SortItem, SortOrder, TableDto,
+    };
+    use crate::server::services::{field_service, record_service, table_service, view_service};
+    use rusqlite::Connection;
+
+    fn link(c: &mut Connection, from: &TableDto, to: &TableDto, rel: Relationship, one_way: bool) -> FieldDto {
+        let o = FieldOptions::Link { foreign_table_id: to.id.clone(), relationship: rel, symmetric_field_id: None, is_one_way: one_way, title_field_id: None };
+        field_service::create_field(c, &from.id, None, FieldType::Link, Some(o)).unwrap()
+    }
+
+    fn set(c: &Connection, t: &TableDto, rec: &str, f: &FieldDto, to: &[&str]) -> Result<V, crate::server::AppError> {
+        let v = V::Links(to.iter().map(|id| LinkRef { id: id.to_string(), title: String::new() }).collect());
+        record_service::update_cell(c, &t.id, rec, &f.id, v)
+    }
+
+    fn titles(c: &Connection, t: &TableDto, rec: &str, f: &FieldDto) -> Vec<String> {
+        let rows = record_service::list_records(c, &t.id, 0, 50, None).unwrap();
+        rows.iter().find(|r| r.id == rec).unwrap().cells[&f.id].as_links().iter().map(|l| l.title.clone()).collect()
+    }
+
+    /// People (Ann, Bob, Cy) and Companies (Acme, Beta); Person.company is manyOne with a mirror.
+    fn fixture() -> (Connection, TableDto, TableDto, FieldDto, FieldDto, Vec<String>, Vec<String>) {
+        let (mut c, base) = setup();
+        let people = table_service::create_table(&mut c, &base, None, Some("People".into())).unwrap();
+        let cos = table_service::create_table(&mut c, &base, None, Some("Companies".into())).unwrap();
+        let ids = |c: &Connection, t: &TableDto, names: [&str; 3]| {
+            let recs = record_service::list_records(c, &t.id, 0, 10, None).unwrap();
+            for (r, n) in recs.iter().zip(names) {
+                record_service::update_cell(c, &t.id, &r.id, &t.fields[0].id, V::Text(n.into())).unwrap();
+            }
+            recs.into_iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+        let p = ids(&c, &people, ["Ann", "Bob", "Cy"]);
+        let co = ids(&c, &cos, ["Acme", "Beta", "Gamma"]);
+        let company = link(&mut c, &people, &cos, Relationship::ManyOne, false);
+        let cos = table_service::get_table(&c, &cos.id).unwrap();
+        let people_field = cos.fields.iter().find(|f| f.field_type == FieldType::Link).unwrap().clone();
+        (c, people, cos, company, people_field, p, co)
+    }
+
+    #[test]
+    fn both_directions_and_cardinality() {
+        let (c, people, cos, company, staff, p, co) = fixture();
+        assert_eq!(staff.link().unwrap().1, Relationship::OneMany);
+        assert_eq!(staff.name, "People");
+
+        let v = set(&c, &people, &p[0], &company, &[&co[0]]).unwrap();
+        assert_eq!(v, V::Links(vec![LinkRef { id: co[0].clone(), title: "Acme".into() }]));
+        assert_eq!(titles(&c, &cos, &co[0], &staff), ["Ann"]);
+
+        // From the company side: replacing Acme's people drops Ann; Ann then moves to Beta.
+        set(&c, &cos, &co[0], &staff, &[&p[1]]).unwrap();
+        assert!(titles(&c, &people, &p[0], &company).is_empty());
+        set(&c, &people, &p[0], &company, &[&co[0]]).unwrap();
+        assert_eq!(titles(&c, &cos, &co[0], &staff), ["Bob", "Ann"]);
+        set(&c, &cos, &co[1], &staff, &[&p[0], &p[2]]).unwrap();
+        assert_eq!(titles(&c, &people, &p[0], &company), ["Beta"]); // moved off Acme
+        assert_eq!(titles(&c, &cos, &co[0], &staff), ["Bob"]);
+        assert_eq!(titles(&c, &cos, &co[1], &staff), ["Ann", "Cy"]);
+
+        // manyOne takes at most one; unknown ids are rejected; clearing removes the mirror too.
+        assert!(set(&c, &people, &p[1], &company, &[&co[0], &co[1]]).is_err());
+        assert!(set(&c, &people, &p[1], &company, &["recNope"]).is_err());
+        assert_eq!(set(&c, &people, &p[0], &company, &[]).unwrap(), V::Null);
+        assert_eq!(titles(&c, &cos, &co[1], &staff), ["Cy"]);
+        assert!(record_service::update_cell(&c, &people.id, &p[0], &company.id, V::Text("x".into())).is_err());
+    }
+
+    #[test]
+    fn many_many_self_link_one_way_and_base_rule() {
+        let (mut c, base) = setup();
+        let a = table_service::create_table(&mut c, &base, None, None).unwrap();
+        let recs: Vec<String> = record_service::list_records(&c, &a.id, 0, 10, None).unwrap().into_iter().map(|r| r.id).collect();
+        let f = link(&mut c, &a, &a, Relationship::ManyMany, false); // self-link with a mirror
+        let t = table_service::get_table(&c, &a.id).unwrap();
+        assert_eq!(t.fields.len(), 3);
+        set(&c, &t, &recs[0], &f, &[&recs[1], &recs[2]]).unwrap();
+        let mirror_id = match f.options.as_ref().unwrap() {
+            FieldOptions::Link { symmetric_field_id: Some(s), .. } => s.clone(),
+            _ => panic!("no mirror"),
+        };
+        let mirror = t.fields.iter().find(|x| x.id == mirror_id).unwrap();
+        assert_eq!(titles(&c, &t, &recs[1], mirror).len(), 1);
+        assert_eq!(titles(&c, &t, &recs[0], &f).len(), 2);
+
+        let one_way = link(&mut c, &a, &a, Relationship::ManyMany, true);
+        assert_eq!(table_service::get_table(&c, &a.id).unwrap().fields.len(), 4);
+        set(&c, &t, &recs[0], &one_way, &[&recs[1]]).unwrap();
+
+        let space = crate::server::services::space_service::create_space(&c, None).unwrap();
+        let b2 = crate::server::services::base_service::create_base(&c, &space.id, None).unwrap();
+        let foreign = table_service::create_table(&mut c, &b2.id, None, None).unwrap();
+        let o = FieldOptions::Link { foreign_table_id: foreign.id, relationship: Relationship::ManyMany, symmetric_field_id: None, is_one_way: true, title_field_id: None };
+        assert!(field_service::create_field(&mut c, &a.id, None, FieldType::Link, Some(o)).is_err());
+        assert!(field_service::create_field(&mut c, &a.id, None, FieldType::Link, None).is_err());
+    }
+
+    #[test]
+    fn label_field_is_chosen() {
+        let (mut c, base) = setup();
+        let people = table_service::create_table(&mut c, &base, None, Some("People".into())).unwrap();
+        let cos = table_service::create_table(&mut c, &base, None, Some("Cos".into())).unwrap();
+        let code = field_service::create_field(&mut c, &cos.id, Some("Code".into()), FieldType::Number, None).unwrap();
+        let (r_co, r_p) = (
+            record_service::list_records(&c, &cos.id, 0, 1, None).unwrap()[0].id.clone(),
+            record_service::list_records(&c, &people.id, 0, 1, None).unwrap()[0].id.clone(),
+        );
+        record_service::update_cell(&c, &cos.id, &r_co, &cos.fields[0].id, V::Text("Acme".into())).unwrap();
+        record_service::update_cell(&c, &cos.id, &r_co, &code.id, V::Number(7.0)).unwrap();
+        let opts = |t: Option<String>| FieldOptions::Link {
+            foreign_table_id: cos.id.clone(), relationship: Relationship::ManyOne, symmetric_field_id: None, is_one_way: true, title_field_id: t,
+        };
+        let bad = field_service::create_field(&mut c, &people.id, None, FieldType::Link, Some(opts(Some(people.fields[0].id.clone()))));
+        assert!(bad.is_err()); // a field of another table
+        let f = field_service::create_field(&mut c, &people.id, None, FieldType::Link, Some(opts(Some(code.id.clone())))).unwrap();
+        assert_eq!(set(&c, &people, &r_p, &f, &[&r_co]).unwrap().as_links()[0].title, "7");
+    }
+
+    #[test]
+    fn filter_sort_and_candidates() {
+        let (c, people, _cos, company, _staff, p, co) = fixture();
+        set(&c, &people, &p[0], &company, &[&co[1]]).unwrap(); // Ann -> Beta
+        set(&c, &people, &p[1], &company, &[&co[0]]).unwrap(); // Bob -> Acme
+        let view = view_service::default_view(&c, &people.id).unwrap().id;
+        let names = |c: &Connection| -> Vec<String> {
+            record_service::list_records(c, &people.id, 0, 10, None).unwrap().iter().map(|r| r.cells[&people.fields[0].id].as_text().to_string()).collect()
+        };
+        let filter = |op, v: Option<String>| {
+            let cond = FilterCondition { field_id: company.id.clone(), operator: op, value: v };
+            let g = FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] };
+            view_service::set_filter(&c, &view, Some(g)).unwrap();
+        };
+        filter(FilterOperator::HasAnyOf, Some(co[0].clone()));
+        assert_eq!(names(&c), ["Bob"]);
+        filter(FilterOperator::HasNoneOf, Some(co[0].clone()));
+        assert_eq!(names(&c), ["Ann", "Cy"]);
+        filter(FilterOperator::IsEmpty, None);
+        assert_eq!(names(&c), ["Cy"]);
+        filter(FilterOperator::IsNotEmpty, None);
+        assert_eq!(names(&c), ["Ann", "Bob"]);
+        filter(FilterOperator::Contains, Some("ACM".into()));
+        assert_eq!(names(&c), ["Bob"]);
+        view_service::set_filter(&c, &view, None).unwrap();
+        view_service::set_sort(&c, &view, vec![SortItem { field_id: company.id.clone(), order: SortOrder::Asc }]).unwrap();
+        assert_eq!(names(&c), ["Cy", "Bob", "Ann"]); // empty, Acme, Beta
+
+        use crate::server::services::link_service::candidates;
+        assert_eq!(candidates(&c, &company.id, "", 0, 10).unwrap().len(), 3);
+        assert_eq!(candidates(&c, &company.id, "gam", 0, 10).unwrap()[0].title, "Gamma");
+    }
+}

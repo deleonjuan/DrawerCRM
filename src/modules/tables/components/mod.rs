@@ -4,6 +4,7 @@ mod cell;
 mod column_header;
 mod add_field_form;
 mod grid;
+mod link_cell;
 mod select_cell;
 mod text_cell;
 mod toggle_cells;

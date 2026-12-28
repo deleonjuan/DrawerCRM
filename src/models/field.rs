@@ -17,10 +17,11 @@ pub enum FieldType {
     Email,
     Phone,
     Url,
+    Link,
 }
 
 impl FieldType {
-    pub const ALL: [FieldType; 12] = [
+    pub const ALL: [FieldType; 13] = [
         FieldType::SingleLineText,
         FieldType::LongText,
         FieldType::Number,
@@ -33,6 +34,7 @@ impl FieldType {
         FieldType::Email,
         FieldType::Phone,
         FieldType::Url,
+        FieldType::Link,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -49,6 +51,7 @@ impl FieldType {
             FieldType::Email => "email",
             FieldType::Phone => "phone",
             FieldType::Url => "url",
+            FieldType::Link => "link",
         }
     }
 
@@ -73,6 +76,11 @@ impl FieldType {
             FieldType::Checkbox | FieldType::Rating => "INTEGER",
             _ => "TEXT",
         }
+    }
+
+    /// False for link fields: their values live in `link_edge`, not in a column of the record table.
+    pub fn has_column(self) -> bool {
+        self != FieldType::Link
     }
 
     /// Stored and compared as text (case-insensitively).
@@ -115,6 +123,48 @@ pub enum FieldOptions {
     Date { include_time: bool },
     Select { choices: Vec<Choice> },
     Rating { max: u8 },
+    /// `symmetric_field_id` is set by the server (the mirror field in the foreign table).
+    /// `title_field_id`: which field of the foreign table names a linked record (its primary field when None).
+    Link {
+        foreign_table_id: String,
+        relationship: Relationship,
+        symmetric_field_id: Option<String>,
+        is_one_way: bool,
+        #[serde(default)]
+        title_field_id: Option<String>,
+    },
+}
+
+/// Teable's relationship names. Read from this field's side: `ManyOne` = each record here links
+/// to at most one record there; `OneMany` = each record there is linked from at most one here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Relationship {
+    ManyMany,
+    ManyOne,
+    OneMany,
+    OneOne,
+}
+
+impl Relationship {
+    /// The mirror field's relationship.
+    pub fn flip(self) -> Self {
+        match self {
+            Relationship::ManyOne => Relationship::OneMany,
+            Relationship::OneMany => Relationship::ManyOne,
+            r => r,
+        }
+    }
+
+    /// A record here holds at most one link.
+    pub fn single(self) -> bool {
+        matches!(self, Relationship::ManyOne | Relationship::OneOne)
+    }
+
+    /// A record there can be linked from only one record here.
+    pub fn exclusive_targets(self) -> bool {
+        matches!(self, Relationship::OneMany | Relationship::OneOne)
+    }
 }
 
 pub const MAX_PRECISION: u8 = 8;
@@ -151,6 +201,13 @@ impl FieldDto {
         match &self.options {
             Some(FieldOptions::Select { choices }) => choices,
             _ => &[],
+        }
+    }
+
+    pub fn link(&self) -> Option<(&str, Relationship)> {
+        match &self.options {
+            Some(FieldOptions::Link { foreign_table_id, relationship, .. }) => Some((foreign_table_id, *relationship)),
+            _ => None,
         }
     }
 

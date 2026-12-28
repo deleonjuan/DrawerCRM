@@ -75,3 +75,9 @@
 .af-error { color: #ff6b6b; font-size: 13px; margin: 0; }
 .af-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .tb-checks { display: flex; flex-direction: column; gap: 4px; }
+
+/* Link cell + picker */
+.grid-link-edit { margin-left: auto; flex: none; background: none; border: 0; color: rgba(255,255,255,.45); cursor: pointer; font-size: 12px; }
+.grid-link-edit:hover { color: #fff; }
+.tg-chip { text-decoration: none; }
+.tg-pick-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; padding: 4px 0; }

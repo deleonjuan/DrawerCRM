@@ -2,6 +2,7 @@ use rusqlite::Connection;
 
 use super::{order, require_table};
 use crate::models::{FieldDto, FieldOptions, FieldType, MAX_PRECISION, MAX_RATING};
+use crate::server::repos::table_repo;
 use crate::server::constants::{CHOICE_ID_PREFIX, DEFAULT_FIELD_PREFIX, MAX_CHOICES, MAX_NAME_CHARS};
 use crate::server::ids::new_id;
 use crate::server::repos::field_repo::{self, FieldRow};
@@ -20,7 +21,9 @@ pub(super) fn add_field(
 ) -> AppResult<FieldRow> {
     let order = order::between(field_repo::max_order(c, table_id)?, None);
     let row = field_repo::insert(c, table_id, name, field_type, options, is_primary, order)?;
-    record_repo::add_column(c, db_table_name, &row.db_field_name, field_type.db_field_type())?;
+    if field_type.has_column() {
+        record_repo::add_column(c, db_table_name, &row.db_field_name, field_type.db_field_type())?;
+    }
     Ok(row)
 }
 
@@ -72,6 +75,7 @@ fn clean_options(field_type: FieldType, options: Option<FieldOptions>) -> AppRes
             }
             FieldOptions::Select { choices }
         }
+        // Links need the database; see `create_link_field`.
         _ => return Err(bad()),
     }))
 }
@@ -88,6 +92,9 @@ pub fn create_field(
         Some(n) => validate::name(&n)?,
         None => format!("{DEFAULT_FIELD_PREFIX} {}", field_repo::count(c, table_id)? + 1),
     };
+    if field_type == FieldType::Link {
+        return create_link_field(c, table_id, &table.db_table_name, &table.base_id, &table.name, name, options);
+    }
     let options = clean_options(field_type, options)?;
     let tx = c.transaction()?;
     let row = add_field(&tx, table_id, &table.db_table_name, &name, field_type, options, false)?;
@@ -101,5 +108,56 @@ pub fn rename_field(c: &Connection, field_id: &str, name: &str) -> AppResult<Fie
     let name = validate::name(name)?;
     field_repo::rename(c, field_id, &name)?;
     row.dto.name = name;
+    Ok(row.dto)
+}
+
+/// A link field and, unless one-way, its mirror in the foreign table, in one transaction. Both
+/// point at each other through `symmetric_field_id`.
+fn create_link_field(
+    c: &mut Connection,
+    table_id: &str,
+    db_table_name: &str,
+    base_id: &str,
+    table_name: &str,
+    name: String,
+    options: Option<FieldOptions>,
+) -> AppResult<FieldDto> {
+    let Some(FieldOptions::Link { foreign_table_id, relationship, is_one_way, title_field_id, .. }) = options else {
+        return Err(AppError::Invalid("Choose the table to link to".into()));
+    };
+    let foreign = table_repo::get(c, &foreign_table_id)?.filter(|t| t.base_id == base_id).ok_or_else(|| {
+        AppError::Invalid("Links can only point at a table in the same base".into())
+    })?;
+    // The label field must be a plain field of the foreign table (a link has no text of its own).
+    if let Some(id) = &title_field_id {
+        let ok = field_repo::get(c, id)?.is_some_and(|f| f.dto.table_id == foreign.id && f.dto.field_type.has_column());
+        if !ok {
+            return Err(AppError::Invalid("Pick a field of the linked table to show".into()));
+        }
+    }
+    let link = |foreign_table_id: &str, relationship, symmetric, title_field_id| FieldOptions::Link {
+        foreign_table_id: foreign_table_id.into(),
+        relationship,
+        symmetric_field_id: symmetric,
+        is_one_way,
+        title_field_id,
+    };
+    let tx = c.transaction()?;
+    let mut row = add_field(&tx, table_id, db_table_name, &name, FieldType::Link, Some(link(&foreign.id, relationship, None, title_field_id.clone())), false)?;
+    if !is_one_way {
+        let mirror = add_field(
+            &tx,
+            &foreign.id,
+            &foreign.db_table_name,
+            table_name,
+            FieldType::Link,
+            Some(link(table_id, relationship.flip(), Some(row.dto.id.clone()), None)),
+            false,
+        )?;
+        let opts = link(&foreign.id, relationship, Some(mirror.dto.id), title_field_id);
+        field_repo::set_options(&tx, &row.dto.id, &opts)?;
+        row.dto.options = Some(opts);
+    }
+    tx.commit()?;
     Ok(row.dto)
 }

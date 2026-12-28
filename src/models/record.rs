@@ -13,6 +13,15 @@ pub enum CellValue {
     /// ISO-8601: `YYYY-MM-DD`, or with a time.
     Date(String),
     Select(Vec<String>),
+    /// Linked records. Clients send ids only; the server fills `title` (the foreign primary field).
+    Links(Vec<LinkRef>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinkRef {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
 }
 
 impl CellValue {
@@ -32,6 +41,13 @@ impl CellValue {
 
     pub fn as_bool(&self) -> bool {
         matches!(self, CellValue::Bool(true))
+    }
+
+    pub fn as_links(&self) -> &[LinkRef] {
+        match self {
+            CellValue::Links(v) => v,
+            _ => &[],
+        }
     }
 
     pub fn as_select(&self) -> &[String] {

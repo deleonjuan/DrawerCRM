@@ -12,3 +12,10 @@ pub struct TableDto {
     /// Sorted by `order`.
     pub fields: Vec<FieldDto>,
 }
+
+/// A table's id and name (for pickers).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TableRef {
+    pub id: String,
+    pub name: String,
+}

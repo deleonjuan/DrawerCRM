@@ -2,6 +2,7 @@
 pub mod base_repo;
 pub mod field_repo;
 pub mod folder_repo;
+pub mod link_repo;
 pub mod node_repo;
 pub mod record_repo;
 pub mod table_repo;

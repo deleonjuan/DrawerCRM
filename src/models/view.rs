@@ -113,6 +113,13 @@ impl FilterOperator {
         FilterOperator::IsEmpty,
         FilterOperator::IsNotEmpty,
     ];
+    const LINK: &'static [FilterOperator] = &[
+        FilterOperator::HasAnyOf,
+        FilterOperator::HasNoneOf,
+        FilterOperator::Contains,
+        FilterOperator::IsEmpty,
+        FilterOperator::IsNotEmpty,
+    ];
     const CHECKBOX: &'static [FilterOperator] = &[FilterOperator::IsChecked, FilterOperator::IsNotChecked];
     const SINGLE_SELECT: &'static [FilterOperator] = &[
         FilterOperator::Is,
@@ -138,6 +145,7 @@ impl FilterOperator {
             FieldType::Date => Self::DATE,
             FieldType::Checkbox => Self::CHECKBOX,
             FieldType::SingleSelect => Self::SINGLE_SELECT,
+            FieldType::Link => Self::LINK,
             _ => Self::MULTI_SELECT,
         }
     }

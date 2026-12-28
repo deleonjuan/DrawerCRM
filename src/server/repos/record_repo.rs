@@ -52,6 +52,8 @@ pub fn list(
     offset: u32,
     limit: u32,
 ) -> rusqlite::Result<Vec<RecordDto>> {
+    // Link fields have no column; the service fills them from `link_edge`.
+    let fields: Vec<&FieldRow> = fields.iter().filter(|f| f.dto.field_type.has_column()).collect();
     let cols: String = fields.iter().map(|f| format!(", {}", ident(&f.db_field_name))).collect();
     let sql = format!("SELECT __id, __auto_number{cols} FROM {} {where_sql} {order_sql} LIMIT ? OFFSET ?", ident(table));
     let mut all = params;
@@ -96,4 +98,61 @@ fn cell_from_sql(t: FieldType, v: Value) -> CellValue {
         (_, Value::Text(s)) => CellValue::Text(s),
         _ => CellValue::Null,
     }
+}
+
+/// A column as display text: whole REALs without the ".0" SQLite adds.
+fn text_of(col: &str) -> String {
+    format!("CASE WHEN typeof({col}) = 'real' AND {col} = CAST({col} AS INTEGER) THEN CAST(CAST({col} AS INTEGER) AS TEXT) ELSE CAST({col} AS TEXT) END")
+}
+
+/// `id -> text of column` for these records (a link's title is the foreign primary column).
+pub fn titles(c: &Connection, table: &str, column: &str, ids: &[String]) -> rusqlite::Result<HashMap<String, String>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let marks = vec!["?"; ids.len()].join(",");
+    let sql = format!("SELECT __id, {} FROM {} WHERE __id IN ({marks})", text_of(&ident(column)), ident(table));
+    let mut st = c.prepare(&sql)?;
+    let rows = st.query_map(params_from_iter(ids), |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default())))?;
+    rows.collect()
+}
+
+/// How many of `ids` exist in the table.
+pub fn count_existing(c: &Connection, table: &str, ids: &[String]) -> rusqlite::Result<usize> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let marks = vec!["?"; ids.len()].join(",");
+    let sql = format!("SELECT COUNT(*) FROM {} WHERE __id IN ({marks})", ident(table));
+    c.query_row(&sql, params_from_iter(ids), |r| r.get::<_, i64>(0)).map(|n| n as usize)
+}
+
+pub fn touch(c: &Connection, table: &str, ids: &[String]) -> rusqlite::Result<()> {
+    for id in ids {
+        c.execute(
+            &format!("UPDATE {} SET __last_modified_time = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE __id = ?1", ident(table)),
+            [id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Records whose `column` contains `search` (all when empty), as `(id, text)`.
+pub fn search_titles(
+    c: &Connection,
+    table: &str,
+    column: &str,
+    search: &str,
+    offset: u32,
+    limit: u32,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let txt = text_of(&ident(column));
+    let sql = format!(
+        "SELECT __id, COALESCE({txt}, '') FROM {} WHERE (?1 = '' OR instr(lower({txt}), lower(?1)) > 0)
+         ORDER BY __auto_number LIMIT ?2 OFFSET ?3",
+        ident(table)
+    );
+    let mut st = c.prepare(&sql)?;
+    let rows = st.query_map(params![search, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+    rows
 }

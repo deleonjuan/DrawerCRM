@@ -8,6 +8,25 @@ use crate::models::{FieldOptions, FieldType, FilterCondition, FilterGroup, Filte
 use crate::server::repos::field_repo::FieldRow;
 use crate::server::repos::record_repo::ident;
 
+/// Link field id -> (foreign physical table, foreign primary column): what filter and sort need
+/// to reach a link's title.
+pub type LinkTargets = HashMap<String, (String, String)>;
+
+pub fn link_targets(c: &rusqlite::Connection, fields: &[FieldRow]) -> crate::server::AppResult<LinkTargets> {
+    let mut out = HashMap::new();
+    for f in fields.iter().filter(|f| !f.dto.field_type.has_column()) {
+        let t = super::link_service::target(c, f)?;
+        out.insert(f.dto.id.clone(), (t.table.db_table_name, t.title_col));
+    }
+    Ok(out)
+}
+
+/// A generated id as an SQL string literal (ids are alphanumeric; anything else is a bug).
+fn lit(id: &str) -> String {
+    assert!(id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "unsafe id: {id}");
+    format!("'{id}'")
+}
+
 pub struct RecordQuery {
     /// `WHERE …` or empty.
     pub where_sql: String,
@@ -17,16 +36,17 @@ pub struct RecordQuery {
 }
 
 /// `search` (if any) keeps rows where any visible column contains it, on top of the filter.
-pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>) -> RecordQuery {
+pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &str, links: &LinkTargets) -> RecordQuery {
+    let ctx = Ctx { table: ident(table), links };
     let cols: HashMap<&str, (String, FieldType)> =
         fields.iter().map(|f| (f.dto.id.as_str(), (ident(&f.db_field_name), f.dto.field_type))).collect();
     let mut params = Vec::new();
-    let mut clauses: Vec<String> = view.filter.as_ref().and_then(|g| group_sql(g, &cols, &mut params)).into_iter().collect();
+    let mut clauses: Vec<String> = view.filter.as_ref().and_then(|g| group_sql(g, &cols, &ctx, &mut params)).into_iter().collect();
     if let Some(q) = search.map(str::trim).filter(|q| !q.is_empty()) {
         let any: Vec<String> = fields
             .iter()
             // Selects hold ids, not the names the user sees, and a checkbox has no text.
-            .filter(|f| !f.dto.field_type.is_select() && f.dto.field_type != FieldType::Checkbox)
+            .filter(|f| f.dto.field_type.has_column() && !f.dto.field_type.is_select() && f.dto.field_type != FieldType::Checkbox)
             .filter(|f| f.dto.is_primary || !view.is_hidden(&f.dto.id))
             .map(|f| {
                 params.push(Value::Text(q.to_string()));
@@ -50,7 +70,7 @@ pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>) -> Recor
                 SortOrder::Asc => "ASC",
                 SortOrder::Desc => "DESC",
             };
-            Some(format!("{} {dir}", sort_expr(f)))
+            Some(format!("{} {dir}", sort_expr(f, &ctx)))
         })
         .collect();
     order.push("__auto_number".into());
@@ -59,9 +79,21 @@ pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>) -> Recor
 
 /// What a column sorts by: text ignores case, a single select follows its choices' order.
 /// ponytail: a multi select sorts by its stored JSON text.
-fn sort_expr(f: &FieldRow) -> String {
+fn sort_expr(f: &FieldRow, ctx: &Ctx) -> String {
     let col = ident(&f.db_field_name);
     match (f.dto.field_type, &f.dto.options) {
+        (FieldType::Link, _) => match ctx.links.get(&f.dto.id) {
+            // The first linked record's title.
+            Some((ft, fc)) => format!(
+                r#"(SELECT CAST(f.{} AS TEXT) FROM link_edge e JOIN {} f ON f.__id = e.to_record_id
+                    WHERE e.field_id = {} AND e.from_record_id = {}.__id ORDER BY e."order" LIMIT 1) COLLATE NOCASE"#,
+                ident(fc),
+                ident(ft),
+                lit(&f.dto.id),
+                ctx.table
+            ),
+            None => "__auto_number".into(),
+        },
         (FieldType::SingleSelect, Some(FieldOptions::Select { choices })) if !choices.is_empty() => {
             // Choice ids are checked to be alphanumeric when the field is created.
             let whens: String = choices.iter().enumerate().map(|(i, c)| format!(" WHEN '{}' THEN {i}", c.id)).collect();
@@ -73,13 +105,13 @@ fn sort_expr(f: &FieldRow) -> String {
 }
 
 /// None when the group has nothing that applies (so it doesn't filter anything out).
-fn group_sql(group: &FilterGroup, cols: &HashMap<&str, (String, FieldType)>, params: &mut Vec<Value>) -> Option<String> {
+fn group_sql(group: &FilterGroup, cols: &HashMap<&str, (String, FieldType)>, ctx: &Ctx, params: &mut Vec<Value>) -> Option<String> {
     let parts: Vec<String> = group
         .items
         .iter()
         .filter_map(|item| match item {
-            FilterItem::Condition(c) => condition_sql(c, cols, params),
-            FilterItem::Group(g) => group_sql(g, cols, params),
+            FilterItem::Condition(c) => condition_sql(c, cols, ctx, params),
+            FilterItem::Group(g) => group_sql(g, cols, ctx, params),
         })
         .collect();
     let joiner = match group.conjunction {
@@ -91,12 +123,55 @@ fn group_sql(group: &FilterGroup, cols: &HashMap<&str, (String, FieldType)>, par
 
 /// A condition still being written (no value yet, or one the field can't read) or on a field
 /// that's gone is skipped, as Teable does.
-fn condition_sql(c: &FilterCondition, cols: &HashMap<&str, (String, FieldType)>, params: &mut Vec<Value>) -> Option<String> {
+struct Ctx<'a> {
+    /// Quoted physical table being queried (subqueries reach its row as `<table>.__id`).
+    table: String,
+    links: &'a LinkTargets,
+}
+
+fn condition_sql(
+    c: &FilterCondition,
+    cols: &HashMap<&str, (String, FieldType)>,
+    ctx: &Ctx,
+    params: &mut Vec<Value>,
+) -> Option<String> {
     use FilterOperator::*;
     let (col, ft) = cols.get(c.field_id.as_str())?;
     let value = c.value.as_deref().unwrap_or("");
     if c.operator.needs_value() && value.is_empty() {
         return None;
+    }
+    if *ft == FieldType::Link {
+        let (fname, fcol) = ctx.links.get(c.field_id.as_str())?;
+        let mine = format!("e.field_id = ? AND e.from_record_id = {}.__id", ctx.table);
+        params.push(Value::Text(c.field_id.clone()));
+        return Some(match c.operator {
+            IsEmpty => format!("NOT EXISTS (SELECT 1 FROM link_edge e WHERE {mine})"),
+            IsNotEmpty => format!("EXISTS (SELECT 1 FROM link_edge e WHERE {mine})"),
+            HasAnyOf | HasNoneOf => {
+                let ids: Vec<&str> = value.split(',').filter(|s| !s.is_empty()).collect();
+                if ids.is_empty() {
+                    params.pop();
+                    return None;
+                }
+                params.extend(ids.iter().map(|i| Value::Text(i.to_string())));
+                let any = format!("EXISTS (SELECT 1 FROM link_edge e WHERE {mine} AND e.to_record_id IN ({}))", vec!["?"; ids.len()].join(","));
+                if c.operator == HasAnyOf { any } else { format!("NOT {any}") }
+            }
+            Contains => {
+                params.push(Value::Text(value.to_string()));
+                format!(
+                    "EXISTS (SELECT 1 FROM link_edge e JOIN {} f ON f.__id = e.to_record_id WHERE {mine}
+                     AND instr(lower(CAST(f.{} AS TEXT)), lower(?)) > 0)",
+                    ident(fname),
+                    ident(fcol)
+                )
+            }
+            _ => {
+                params.pop();
+                return None;
+            }
+        });
     }
     // Empty cells are stored as NULL, so "is not" / "does not contain" must keep NULL rows.
     match c.operator {

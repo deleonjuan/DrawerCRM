@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use super::filter_draft::FilterDraft;
 use crate::models::{FieldDto, FieldType, FilterCondition, FilterOperator};
+use crate::modules::tables::queries::list_link_candidates;
 use crate::modules::tables::helpers::{field_type_glyph, filter_tree};
 
 fn set_value(fd: FilterDraft, path: &[usize], index: usize, v: String, save: bool) {
@@ -10,6 +11,39 @@ fn set_value(fd: FilterDraft, path: &[usize], index: usize, v: String, save: boo
             c.value = (!v.is_empty()).then_some(v);
         }
     });
+}
+
+/// Value of a link field's "has any of": records of the linked table, as checkboxes.
+#[component]
+fn LinkValue(field: FieldDto, condition: FilterCondition, path: Vec<usize>, index: usize) -> Element {
+    let fd = use_context::<FilterDraft>();
+    let id = field.id.clone();
+    let candidates = use_resource(move || list_link_candidates(id.clone(), String::new(), 0, 50));
+    let picked: Vec<String> = condition.value.unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(Into::into).collect();
+    let list = candidates.read().as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default();
+    rsx! {
+        div { class: "tb-grow tb-checks",
+            for c in list {
+                label { key: "{c.id}", class: "af-check",
+                    input {
+                        r#type: "checkbox",
+                        checked: picked.contains(&c.id),
+                        onchange: {
+                            let (path, picked, id) = (path.clone(), picked.clone(), c.id.clone());
+                            move |e: Event<FormData>| {
+                                let mut next: Vec<String> = picked.iter().filter(|p| **p != id).cloned().collect();
+                                if e.checked() {
+                                    next.push(id.clone());
+                                }
+                                set_value(fd, &path, index, next.join(","), true);
+                            }
+                        },
+                    }
+                    if c.title.is_empty() { "Untitled" } else { "{c.title}" }
+                }
+            }
+        }
+    }
 }
 
 /// Value of a select field's condition: one choice in a dropdown, or several as checkboxes.
@@ -127,7 +161,9 @@ pub fn FilterConditionRow(path: Vec<usize>, index: usize, condition: FilterCondi
                 }
             }
             if condition.operator.needs_value() {
-                if let Some(f) = field.clone().filter(|f| f.field_type.is_select()) {
+                if let Some(f) = field.clone().filter(|f| f.field_type == FieldType::Link && condition.operator.takes_many()) {
+                    LinkValue { field: f, condition: condition.clone(), path: p_pick.clone(), index }
+                } else if let Some(f) = field.clone().filter(|f| f.field_type.is_select()) {
                     SelectValue { field: f, condition: condition.clone(), path: p_pick.clone(), index }
                 } else if field_type.is_some_and(|t| t.is_numeric() || t == FieldType::Date) {
                     input {

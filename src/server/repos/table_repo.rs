@@ -45,3 +45,10 @@ pub fn rename(c: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
 pub fn count_in_base(c: &Connection, base_id: &str) -> rusqlite::Result<i64> {
     c.query_row("SELECT COUNT(*) FROM table_meta WHERE base_id = ?1", [base_id], |r| r.get(0))
 }
+
+/// `(id, name)` of the base's tables, oldest first.
+pub fn list_in_base(c: &Connection, base_id: &str) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut st = c.prepare("SELECT id, name FROM table_meta WHERE base_id = ?1 ORDER BY rowid")?;
+    let rows = st.query_map([base_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+    rows
+}

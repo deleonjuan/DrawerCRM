@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::models::TableDto;
+use crate::models::{TableDto, TableRef};
 
 /// `parent_id` is a folder node id, or None for the root.
 #[post("/api/base/{base_id}/table")]
@@ -19,4 +19,10 @@ pub async fn get_table(table_id: String) -> Result<TableDto, ServerFnError> {
 #[put("/api/table/{table_id}/name")]
 pub async fn rename_table(table_id: String, name: String) -> Result<(), ServerFnError> {
     crate::server::db::run(move |c| crate::server::services::table_service::rename_table(c, &table_id, &name)).await
+}
+
+/// The base's tables, for pickers (e.g. the table a link field points at).
+#[get("/api/base/{base_id}/tables")]
+pub async fn list_base_tables(base_id: String) -> Result<Vec<TableRef>, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::table_service::list_tables(c, &base_id)).await
 }

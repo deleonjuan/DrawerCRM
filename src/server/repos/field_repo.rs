@@ -93,3 +93,9 @@ pub fn max_order(c: &Connection, table_id: &str) -> rusqlite::Result<Option<f64>
 pub fn count(c: &Connection, table_id: &str) -> rusqlite::Result<i64> {
     c.query_row("SELECT COUNT(*) FROM field WHERE table_id = ?1", [table_id], |r| r.get(0))
 }
+
+/// Only the server rewrites options (to set a link's symmetric field once both exist).
+pub fn set_options(c: &Connection, id: &str, options: &FieldOptions) -> rusqlite::Result<usize> {
+    let json = serde_json::to_string(options).expect("options serialize");
+    c.execute("UPDATE field SET options = ?1 WHERE id = ?2", params![json, id])
+}

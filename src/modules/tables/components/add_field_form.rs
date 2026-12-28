@@ -1,14 +1,14 @@
 use dioxus::prelude::*;
 
 use crate::components::button::{Button, ButtonVariant};
-use crate::models::{Choice, FieldDto, FieldOptions, FieldType, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
+use crate::models::{Choice, FieldDto, FieldOptions, FieldType, Relationship, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
 use crate::modules::layout::use_drawer;
 use crate::modules::tables::helpers::{field_type_glyph, field_type_label};
-use crate::modules::tables::queries::create_field;
+use crate::modules::tables::queries::{create_field, get_table, list_base_tables};
 
 /// Body of the "Add field" drawer: name, type and that type's options. Save creates the column.
 #[component]
-pub fn AddFieldForm(table_id: String, on_created: Callback<FieldDto>) -> Element {
+pub fn AddFieldForm(table_id: String, base_id: String, on_created: Callback<FieldDto>) -> Element {
     let drawer = use_drawer();
     let mut name = use_signal(String::new);
     let mut ft = use_signal(|| FieldType::SingleLineText);
@@ -20,6 +20,23 @@ pub fn AddFieldForm(table_id: String, on_created: Callback<FieldDto>) -> Element
     let mut choices = use_signal(Vec::<String>::new);
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
+    let mut foreign = use_signal(String::new);
+    let mut multiple = use_signal(|| true);
+    let mut symmetric = use_signal(|| true);
+    let mut title_field = use_signal(String::new);
+    let tables = use_resource(move || list_base_tables(base_id.clone()));
+    // The table being linked to (the first one until the user picks), and its fields for the label.
+    let chosen = move || {
+        Some(foreign()).filter(|f| !f.is_empty()).or_else(|| {
+            tables.read().as_ref().and_then(|r| r.as_ref().ok()).and_then(|t| t.first().map(|t| t.id.clone()))
+        })
+    };
+    let foreign_table = use_resource(move || async move {
+        match chosen() {
+            Some(id) => get_table(id).await.ok(),
+            None => None,
+        }
+    });
 
     let save = move |_| {
         let t = ft();
@@ -35,6 +52,19 @@ pub fn AddFieldForm(table_id: String, on_created: Callback<FieldDto>) -> Element
                     .map(|(i, name)| Choice { id: String::new(), name, color: CHOICE_COLORS[i % CHOICE_COLORS.len()].into() })
                     .collect(),
             }),
+            FieldType::Link => {
+                let Some(foreign_table_id) = chosen() else {
+                    error.set(Some("Choose the table to link to".into()));
+                    return;
+                };
+                Some(FieldOptions::Link {
+                    foreign_table_id,
+                    relationship: if multiple() { Relationship::ManyMany } else { Relationship::ManyOne },
+                    symmetric_field_id: None,
+                    is_one_way: !symmetric(),
+                    title_field_id: Some(title_field()).filter(|f| !f.is_empty()),
+                })
+            }
             _ => None,
         };
         let n = name().trim().to_string();
@@ -122,6 +152,39 @@ pub fn AddFieldForm(table_id: String, on_created: Callback<FieldDto>) -> Element
                     max: "{MAX_RATING}",
                     value: "{max}",
                     oninput: move |e| max.set(e.value().parse().unwrap_or(5)),
+                }
+            }
+            if ft() == FieldType::Link {
+                label { class: "af-label", "Link to" }
+                select {
+                    class: "tb-select",
+                    aria_label: "Table to link to",
+                    onchange: move |e| {
+                        foreign.set(e.value());
+                        title_field.set(String::new());
+                    },
+                    for t in tables.read().as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default() {
+                        option { key: "{t.id}", value: "{t.id}", selected: t.id == foreign(), "{t.name}" }
+                    }
+                }
+                label { class: "af-label", "Show records by field" }
+                select {
+                    class: "tb-select",
+                    aria_label: "Field shown for linked records",
+                    onchange: move |e| title_field.set(e.value()),
+                    for f in foreign_table.read().clone().flatten().map(|t| t.fields).unwrap_or_default().into_iter().filter(|f| f.field_type.has_column()) {
+                        option { key: "{f.id}", value: if f.is_primary { "" } else { "{f.id}" }, selected: f.id == title_field() || (f.is_primary && title_field().is_empty()),
+                            "{field_type_glyph(f.field_type)}  {f.name}"
+                        }
+                    }
+                }
+                label { class: "af-check",
+                    input { r#type: "checkbox", checked: multiple(), onchange: move |e| multiple.set(e.checked()) }
+                    "Allow linking to multiple records"
+                }
+                label { class: "af-check",
+                    input { r#type: "checkbox", checked: symmetric(), onchange: move |e| symmetric.set(e.checked()) }
+                    "Create a matching field in the linked table"
                 }
             }
             if ft().is_select() {

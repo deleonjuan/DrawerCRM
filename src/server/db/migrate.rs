@@ -7,6 +7,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_view.sql"),
     include_str!("migrations/0003_spaces_bases.sql"),
+    include_str!("migrations/0004_link_edge.sql"),
 ];
 
 pub fn run(c: &mut Connection) -> AppResult<()> {

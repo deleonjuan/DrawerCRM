@@ -174,6 +174,13 @@ impl TableState {
         }
     }
 
+    pub fn add_missing_fields(self, fields: Vec<FieldDto>) {
+        let have: Vec<String> = self.data.peek().as_ref().map(|d| d.table.fields.iter().map(|f| f.id.clone()).collect()).unwrap_or_default();
+        for f in fields.into_iter().filter(|f| !have.contains(&f.id)) {
+            self.push_field(f);
+        }
+    }
+
     pub fn replace_field(mut self, field: FieldDto) {
         if let Some(d) = self.data.write().as_mut() {
             if let Some(f) = d.table.fields.iter_mut().find(|f| f.id == field.id) {
