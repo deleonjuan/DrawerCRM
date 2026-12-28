@@ -38,12 +38,19 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
     // Lookup and rollup: the link field in use (the first until picked) and the table it points at.
     let links = link_fields.clone();
     let chosen_link = use_memo(move || links.iter().find(|f| f.id == link_field()).or(links.first()).cloned());
-    let source_table = use_resource(move || async move {
-        match chosen_link().and_then(|f| f.link().map(|(t, _)| t.to_string())) {
-            Some(id) => get_table(id).await.ok(),
-            None => None,
+    let source_table = use_resource(move || {
+        // Read the signal before the future starts, so picking another link field reruns this.
+        let foreign = chosen_link().and_then(|f| f.link().map(|(t, _)| t.to_string()));
+        async move {
+            match foreign {
+                Some(id) => get_table(id).await.ok(),
+                None => None,
+            }
         }
     });
+    let table_name = move |id: &str| {
+        tables.read().as_ref().and_then(|r| r.as_ref().ok()).and_then(|t| t.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_default()
+    };
     // Target candidates: stored fields of the linked table that the rollup expression can take.
     let candidates = move || -> Vec<FieldDto> {
         let (t, e) = (ft(), expr());
@@ -161,7 +168,7 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
             }
 
             if ft().is_computed() {
-                label { class: "af-label", "Link field" }
+                label { class: "af-label", "Through link field" }
                 select {
                     class: "tb-select",
                     aria_label: "Link field",
@@ -170,7 +177,9 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
                         target.set(String::new());
                     },
                     for f in link_fields.iter().cloned() {
-                        option { key: "{f.id}", value: "{f.id}", selected: Some(f.id.clone()) == chosen_link().map(|l| l.id), "{f.name}" }
+                        option { key: "{f.id}", value: "{f.id}", selected: Some(f.id.clone()) == chosen_link().map(|l| l.id),
+                            "{f.name} → {table_name(f.link().map_or(\"\", |l| l.0))}"
+                        }
                     }
                 }
                 if ft() == FieldType::Rollup {
@@ -189,7 +198,7 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
                         }
                     }
                 }
-                label { class: "af-label", "Field" }
+                label { class: "af-label", "Field of the linked table" }
                 select {
                     class: "tb-select",
                     aria_label: "Field of the linked records",
