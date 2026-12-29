@@ -15,6 +15,11 @@ impl AuthState {
         let mut flag = self.logged_in;
         flag.set(true);
     }
+
+    pub fn logout(self) {
+        let mut flag = self.logged_in;
+        flag.set(false);
+    }
 }
 
 /// Call once, above the router.

@@ -1227,7 +1227,7 @@ mod deletes {
 
 mod trash {
     use super::setup;
-    use crate::models::{CellValue as V, FieldOptions as O, FieldType as T, LinkRef, Relationship, TableDto, TrashKind};
+    use crate::models::{CellValue as V, FieldOptions as O, FieldType as T, LinkRef, Relationship, TableDto, TrashKind, TrashScope};
     use crate::server::services::{
         base_service, field_service as fs, link_service, node_service, record_service as rs, space_service,
         table_service as ts, trash_service as tr,
@@ -1289,14 +1289,14 @@ mod trash {
         assert_eq!(rs::list_records(&f.c, &f.deals.id, 0, 10, None).unwrap()[0].cells[&f.link.id], V::Null);
         assert_eq!(link_service::candidates(&f.c, &f.link.id, "", 0, 10).unwrap().len(), 1);
         assert!(rs::update_cell(&f.c, &f.cos.id, &f.co[0], &f.cos.fields[0].id, V::Text("x".into())).is_err());
-        let item = &tr::list_trash(&f.c).unwrap()[0];
+        let item = &tr::list_trash(&f.c, &TrashScope::Base(f.base.clone())).unwrap()[0];
         assert_eq!((item.kind, item.count, item.parent.as_str()), (TrashKind::Record, 2, "Companies"));
 
         // Undo brings back both, with their links.
         tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
         assert_eq!(names(&f.c, &f.cos), ["Acme", "Beta", "Gamma"]);
         assert_eq!(rs::list_records(&f.c, &f.deals.id, 0, 10, None).unwrap()[0].cells[&f.link.id].as_links()[0].title, "Acme");
-        assert!(tr::list_trash(&f.c).unwrap().is_empty());
+        assert!(tr::list_trash(&f.c, &TrashScope::Base(f.base.clone())).unwrap().is_empty());
     }
 
     #[test]
@@ -1388,7 +1388,7 @@ mod trash {
         assert!(ts::get_table(&c, &tbl.id).is_ok());
         let b = tr::trash_base(&mut c, &base).unwrap();
         assert!(base_service::list_bases(&c, &space).unwrap().is_empty());
-        tr::empty_trash(&mut c).unwrap();
+        tr::empty_trash(&mut c, &TrashScope::Space(space.clone())).unwrap();
         let _ = b;
         for q in ["base", "table_meta", "field", "view", "base_node", "base_node_folder", "trash_batch"] {
             assert_eq!(count(&c, &format!("SELECT COUNT(*) FROM {q}")), 0, "{q}");
@@ -1403,7 +1403,7 @@ mod trash {
         let fresh = tr::trash_table(&mut f.c, &f.deals.id).unwrap();
         f.c.execute("UPDATE trash_batch SET deleted_time = strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 days') WHERE id = ?1", [&old.batch_id]).unwrap();
         tr::purge_expired(&mut f.c).unwrap();
-        let left: Vec<String> = tr::list_trash(&f.c).unwrap().into_iter().map(|i| i.id).collect();
+        let left: Vec<String> = tr::list_trash(&f.c, &TrashScope::Base(f.base.clone())).unwrap().into_iter().map(|i| i.id).collect();
         assert_eq!(left, [fresh.batch_id.clone()]);
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM \"t_{}\"", f.cos.id)), 2);
 

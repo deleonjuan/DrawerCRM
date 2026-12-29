@@ -17,7 +17,14 @@ pub fn TableItem(node: NodeDto, #[props(default)] nested: bool) -> Element {
 
     let table_id = node.resource_id.clone();
     let selected = matches!(&route, Route::TablePage { table_id: t, .. } if *t == table_id);
-    let start_editing = tree.just_created.peek().as_deref() == Some(table_id.as_str());
+    // Only the first render of a table just created starts in rename mode, not every later mount.
+    let start_editing = use_hook(|| tree.just_created.peek().as_deref() == Some(table_id.as_str()));
+    use_effect(move || {
+        if start_editing {
+            tree.just_created.set(None);
+        }
+    });
+    let rename_request = use_signal(|| false);
     let mut class = String::from("sidebar-item");
     if nested {
         class.push_str(" nested");
@@ -60,12 +67,17 @@ pub fn TableItem(node: NodeDto, #[props(default)] nested: bool) -> Element {
             EditableText {
                 value: node.name.clone(),
                 start_editing,
+                edit_request: rename_request,
                 on_commit: move |name| tree.rename(rename_node.clone(), name),
             }
             ItemMenu {
                 kind: DeleteKind::Table,
                 id: menu_id,
                 name: menu_name,
+                on_rename: move |_| {
+                    let mut r = rename_request;
+                    r.set(true);
+                },
                 on_duplicate: move |_| tree.duplicate_table(dup_id.clone()),
                 on_deleted: move |_| {
                     tree.reload();

@@ -8,7 +8,7 @@ mod space;
 mod table;
 mod view;
 
-pub use delete::{DeleteKind, DeleteSummary, TrashItem, TrashKind, Trashed};
+pub use delete::{DeleteKind, DeleteSummary, TrashItem, TrashKind, TrashScope, Trashed};
 pub use base::{BaseDto, BaseListItem};
 pub use field::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_COLUMN_PX, MAX_PRECISION, MAX_RATING, MIN_COLUMN_PX};
 pub use node::{NodeDto, NodeKind};

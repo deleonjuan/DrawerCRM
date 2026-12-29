@@ -5,5 +5,6 @@ pub mod queries;
 mod space_page;
 mod spaces_page;
 
+pub use components::CreateSpaceDialog;
 pub use space_page::SpacePage;
 pub use spaces_page::Spaces;

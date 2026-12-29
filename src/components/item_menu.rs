@@ -58,6 +58,7 @@ pub fn ItemMenu(
     name: String,
     on_deleted: EventHandler,
     on_duplicate: Option<EventHandler>,
+    on_rename: Option<EventHandler>,
     #[props(default)] class: String,
 ) -> Element {
     let mut open = use_signal(|| false);
@@ -78,6 +79,19 @@ pub fn ItemMenu(
                     }
                 },
                 ul { class: "tb-list",
+                    if let Some(rename) = on_rename {
+                        li {
+                            button {
+                                class: "tb-option",
+                                onclick: move |_| {
+                                    open.set(false);
+                                    rename.call(());
+                                },
+                                span { class: "tb-btn-icon", icons::Pencil { class: "icon-svg".to_string() } }
+                                "Rename"
+                            }
+                        }
+                    }
                     if let Some(dup) = on_duplicate {
                         li {
                             button {

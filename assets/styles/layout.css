@@ -11,3 +11,26 @@
 #drawer { flex: 0 0 33.333%; min-width: 300px; max-width: 33.333vw; display: flex; flex-direction: column; overflow: hidden;
   background: #1e1e1e; border-left: 1px solid rgba(255,255,255,.1); }
 .drawer-body { padding: 0 20px 20px; }
+
+/* Bases screen and trash window: the title sits at the far left, below the window's native buttons. */
+.space-screen .page-header { padding: 44px 24px 12px 24px; align-items: center; }
+.space-screen .page-header h1 { text-align: left; font-size: 22px; }
+.space-screen .page-pad { padding: 8px 24px 24px; }
+.pill { border-radius: 999px !important; padding-left: 14px !important; padding-right: 16px !important; gap: 6px; }
+.pill-icon { width: 16px; height: 16px; }
+
+/* Two pixels smaller than the component defaults: header buttons, and those in the trash window. */
+.page-header button[data-size="default"], .trash-row button[data-size="default"] { height: 34px !important; }
+.pill-icon { width: 15px; height: 15px; }
+
+/* Motion: the drawer grows in from the right and the sidebar slides in from the left. */
+#drawer { animation: drawer-in .2s ease-out; }
+#drawer.closing { animation: drawer-out .2s ease-in forwards; pointer-events: none; }
+.drawer-inner { display: flex; flex-direction: column; flex: 1; min-height: 0; width: max(300px, 33.333vw); }
+@keyframes drawer-in { from { flex-basis: 0; min-width: 0; max-width: 0; opacity: .4; } }
+@keyframes drawer-out { to { flex-basis: 0; min-width: 0; max-width: 0; opacity: .4; } }
+#sidebar { animation: sidebar-in .25s ease-out; }
+@keyframes sidebar-in { from { margin-left: -240px; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  #drawer, #drawer.closing, #sidebar { animation: none; }
+}

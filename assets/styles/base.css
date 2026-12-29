@@ -17,21 +17,21 @@ html, body { margin: 0; height: 100%; background: transparent; color: #fff;
 
 /* Icon button + button group (src/components/icon_button.rs, button_group.rs). */
 .icon-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 38px; height: 38px; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.1);
+  width: 36px; height: 36px; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.1);
   background: rgba(255,255,255,.06); color: rgba(255,255,255,.85); cursor: default; transition: background .12s; }
 .icon-btn:hover { background: rgba(255,255,255,.12); }
 .icon-btn:focus-visible { outline: 2px solid #0a84ff; outline-offset: 2px; }
 .icon-btn.active { color: #4da3ff; background: rgba(10,132,255,.16); }
-.icon-btn-svg { display: inline-flex; width: 19px; height: 19px; }
+.icon-btn-svg { display: inline-flex; width: 17px; height: 17px; }
 .icon-svg { width: 100%; height: 100%; }
 .icon-btn-badge { position: absolute; top: 1px; right: 1px; min-width: 15px; height: 15px; padding: 0 4px;
   box-sizing: border-box; border-radius: 8px; background: #0a84ff; color: #fff; font-size: 10px; font-weight: 600;
   line-height: 15px; text-align: center; }
 /* Same padding on every side, so the end buttons' circles sit concentric in the pill's rounded ends:
-   38px pill − 2×1px border − 2×2px padding = 32px buttons (radius 16 inside radius 19). */
-.btn-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; height: 38px; box-sizing: border-box;
-  border-radius: 19px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.06); }
-.btn-group .icon-btn { border: 0; background: none; width: 32px; height: 32px; }
+   36px pill − 2×1px border − 2×2px padding = 30px buttons (radius 15 inside radius 18). */
+.btn-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; height: 36px; box-sizing: border-box;
+  border-radius: 18px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.06); }
+.btn-group .icon-btn { border: 0; background: none; width: 30px; height: 30px; }
 .btn-group .icon-btn:hover { background: rgba(255,255,255,.1); }
 .btn-group .icon-btn.active { background: rgba(10,132,255,.16); }
 .icon-btn:disabled { opacity: .35; cursor: default; pointer-events: none; }

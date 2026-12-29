@@ -9,9 +9,21 @@ pub fn EditableText(
     /// Open in edit mode (e.g. right after creating the item).
     #[props(default)]
     start_editing: bool,
+    /// Set it to true from outside (a "Rename" menu item) to start editing; it is reset at once.
+    #[props(default)]
+    edit_request: Option<Signal<bool>>,
 ) -> Element {
     let mut editing = use_signal(|| start_editing);
     let mut draft = use_signal(|| value());
+    use_effect(move || {
+        if let Some(mut request) = edit_request {
+            if request() {
+                request.set(false);
+                draft.set(value());
+                editing.set(true);
+            }
+        }
+    });
 
     let mut commit = move || {
         if !editing() {

@@ -11,7 +11,15 @@ pub fn FolderItem(node: NodeDto) -> Element {
     let mut tree = use_node_tree();
     let mut open = use_signal(|| true);
     let mut drop_over = use_signal(|| false);
-    let start_editing = tree.just_created.peek().as_deref() == Some(node.id.as_str());
+    // Only the first render of a folder just created starts in rename mode, not every later mount.
+    let created_id = node.id.clone();
+    let start_editing = use_hook(|| tree.just_created.peek().as_deref() == Some(created_id.as_str()));
+    use_effect(move || {
+        if start_editing {
+            tree.just_created.set(None);
+        }
+    });
+    let rename_request = use_signal(|| false);
 
     let id = node.id.clone();
     let drag_id = node.id.clone();
@@ -53,6 +61,7 @@ pub fn FolderItem(node: NodeDto) -> Element {
             EditableText {
                 value: node.name.clone(),
                 start_editing,
+                edit_request: rename_request,
                 on_commit: move |name| tree.rename(rename_node.clone(), name),
             }
             button {
@@ -70,6 +79,10 @@ pub fn FolderItem(node: NodeDto) -> Element {
                 id: menu_id,
                 name: menu_name,
                 class: "after-add",
+                on_rename: move |_| {
+                    let mut r = rename_request;
+                    r.set(true);
+                },
                 on_deleted: move |_| tree.reload(),
             }
         }

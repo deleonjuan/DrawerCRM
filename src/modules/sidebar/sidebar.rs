@@ -4,8 +4,9 @@ use super::components::{SidebarSectionView, TablesSection};
 use super::constants::SIDEBAR_WIDTH_PX;
 use super::registry::sidebar_registry;
 use crate::modules::bases::BaseSwitcher;
+use crate::models::TrashScope;
 use crate::routes::Route;
-use crate::utils::window::drag_window;
+use crate::utils::window::{drag_window, open_trash};
 
 #[component]
 pub fn Sidebar() -> Element {
@@ -18,19 +19,20 @@ pub fn Sidebar() -> Element {
             // Space for the traffic lights; doubles as a drag handle.
             div { class: "sidebar-drag", onmousedown: |_| drag_window() }
             BaseSwitcher {}
-            for section in sections {
-                SidebarSectionView { section }
-            }
-            TablesSection {}
+            // Between the base switcher and the tables; opens in a window of its own.
             if let Some(base_id) = base_id {
-                Link {
-                    to: Route::BaseTrash { base_id },
-                    class: if matches!(route, Route::BaseTrash { .. }) { "sidebar-item sidebar-trash selected" } else { "sidebar-item sidebar-trash" },
-                    active_class: "",
+                button {
+                    class: "sidebar-item sidebar-trash",
+                    r#type: "button",
+                    onclick: move |_| open_trash(TrashScope::Base(base_id.clone())),
                     span { class: "sidebar-icon", icons::Trash2 { class: "sidebar-svg".to_string() } }
                     "Trash"
                 }
             }
+            for section in sections {
+                SidebarSectionView { section }
+            }
+            TablesSection {}
         }
     }
 }

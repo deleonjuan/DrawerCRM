@@ -2,11 +2,10 @@ use dioxus::prelude::*;
 
 use super::queries::{empty_trash, list_trash};
 use super::trash_row::TrashRow;
-use crate::components::button::{Button, ButtonVariant};
+use crate::app::Styles;
 use crate::components::confirm_dialog::ConfirmDialog;
-use crate::components::toast::use_toasts;
-use crate::models::TrashKind;
-use crate::modules::layout::Page;
+use crate::models::{TrashKind, TrashScope};
+use crate::utils::window::{drag_window, mark_trash_changed};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -26,7 +25,7 @@ impl Tab {
             Tab::Tables => "Tables",
             Tab::Fields => "Fields",
             Tab::Records => "Records",
-            Tab::Other => "Folders, bases, spaces",
+            Tab::Other => "Folders",
         }
     }
 
@@ -36,36 +35,28 @@ impl Tab {
             Tab::Tables => k == TrashKind::Table,
             Tab::Fields => k == TrashKind::Field,
             Tab::Records => k == TrashKind::Record,
-            Tab::Other => matches!(k, TrashKind::Folder | TrashKind::Base | TrashKind::Space),
+            Tab::Other => k == TrashKind::Folder,
         }
     }
 }
 
-/// `/trash` (from the Bases screen).
-#[component]
-pub fn Trash() -> Element {
+#[derive(Clone, PartialEq)]
+pub struct TrashWindowProps {
+    pub scope: TrashScope,
+}
+
+/// Root of the trash window (it has its own virtual DOM, so it brings its own styles).
+pub fn trash_window(props: TrashWindowProps) -> Element {
     rsx! {
-        main { id: "content", class: "space-screen",
-            TrashView {}
-        }
+        Styles {}
+        TrashView { scope: props.scope }
     }
 }
 
-/// `/base/:base_id/trash`: same list, inside the base's layout (the sidebar stays).
 #[component]
-pub fn BaseTrash(base_id: String) -> Element {
-    let _ = base_id;
-    rsx! { TrashView {} }
-}
-
-#[component]
-fn TrashView() -> Element {
-    let toasts = use_toasts();
-    let nav = navigator();
-    let mut items = use_resource(move || {
-        let _ = toasts.version();
-        list_trash()
-    });
+fn TrashView(scope: TrashScope) -> Element {
+    let list_scope = scope.clone();
+    let mut items = use_resource(move || list_trash(list_scope.clone()));
     let mut tab = use_signal(|| Tab::All);
     let mut confirm_empty = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -74,34 +65,46 @@ fn TrashView() -> Element {
         Some(Ok(v)) => v.clone(),
         _ => Vec::new(),
     };
-    let shown: Vec<_> = all.iter().filter(|i| tab().has(i.kind)).cloned().collect();
+    // Only inside a base is there a mix of things worth filtering.
+    let in_base = matches!(scope, TrashScope::Base(_));
+    let shown: Vec<_> = all.iter().filter(|i| !in_base || tab().has(i.kind)).cloned().collect();
+    let what = match scope {
+        TrashScope::Spaces => "workspaces",
+        TrashScope::Space(_) => "bases",
+        TrashScope::Base(_) => "tables, fields, records and folders",
+    };
     let changed = use_callback(move |_: ()| {
+        mark_trash_changed();
         items.restart();
-        toasts.refresh(); // the sidebar and open tables load again
     });
 
+    let empty_scope = scope.clone();
     rsx! {
-        Page {
-            title: "Trash",
-            actions: rsx! {
-                Button { variant: ButtonVariant::Ghost, onclick: move |_| { nav.go_back(); }, "Back" }
-                Button {
-                    variant: ButtonVariant::Destructive,
+        div { class: "trash-window", onmousedown: |_| drag_window(),
+            header { class: "trash-head",
+                h1 { "Trash" }
+                button {
+                    class: "pill-btn",
+                    r#type: "button",
                     disabled: all.is_empty(),
+                    onmousedown: |e| e.stop_propagation(),
                     onclick: move |_| confirm_empty.set(true),
-                    "Empty trash"
+                    icons::X { class: "icon-svg".to_string() }
+                    "Empty"
                 }
-            },
-            div { class: "page-pad",
-                p { class: "trash-note", "Deleted items stay here for 30 days, then are removed for good." }
-                div { class: "trash-tabs", role: "tablist",
-                    for t in Tab::ALL {
-                        button {
-                            key: "{t.label()}",
-                            class: if tab() == t { "trash-tab active" } else { "trash-tab" },
-                            role: "tab",
-                            onclick: move |_| tab.set(t),
-                            "{t.label()}"
+            }
+            div { class: "trash-body", onmousedown: |e| e.stop_propagation(),
+                p { class: "trash-note", "Deleted {what} stay here for 30 days, then are removed for good." }
+                if in_base {
+                    div { class: "trash-tabs", role: "tablist",
+                        for t in Tab::ALL {
+                            button {
+                                key: "{t.label()}",
+                                class: if tab() == t { "trash-tab active" } else { "trash-tab" },
+                                role: "tab",
+                                onclick: move |_| tab.set(t),
+                                "{t.label()}"
+                            }
                         }
                     }
                 }
@@ -128,19 +131,18 @@ fn TrashView() -> Element {
                     message: format!("Delete {} item(s) forever? This can't be undone.", all.len()),
                     confirm_label: "Empty trash",
                     on_close: move |_| confirm_empty.set(false),
-                    on_confirm: move |_| {
-                        spawn(async move {
-                            match empty_trash().await {
-                                Ok(()) => {
-                                    confirm_empty.set(false);
-                                    changed.call(());
+                    on_confirm: {
+                        let scope = empty_scope.clone();
+                        move |_| {
+                            let scope = scope.clone();
+                            spawn(async move {
+                                confirm_empty.set(false);
+                                match empty_trash(scope).await {
+                                    Ok(()) => changed.call(()),
+                                    Err(e) => error.set(Some(e.to_string())),
                                 }
-                                Err(e) => {
-                                    error.set(Some(e.to_string()));
-                                    confirm_empty.set(false);
-                                }
-                            }
-                        });
+                            });
+                        }
                     },
                 }
             }

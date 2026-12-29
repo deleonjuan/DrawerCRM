@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::components::button::{Button, ButtonVariant};
+use crate::components::icon_button::IconButton;
 use crate::components::confirm_dialog::ConfirmDialog;
 use crate::models::{TrashItem, TrashKind};
 use crate::modules::trash::queries::{purge_batch, restore_batch};
@@ -34,19 +34,20 @@ pub fn TrashRow(item: TrashItem, on_changed: EventHandler) -> Element {
         div { class: "trash-row",
             span { class: "trash-icon", {icon(item.kind)} }
             div { class: "trash-text",
-                span { class: "trash-name", "{what}" }
-                span { class: "trash-meta",
+                span { class: "trash-name",
+                    "{what}"
                     if !item.parent.is_empty() {
-                        "in {item.parent} · "
+                        " • in {item.parent}"
                     }
-                    "deleted {ago(item.deleted_ago_secs)}"
                 }
+                span { class: "trash-meta", "{ago(item.deleted_ago_secs)}" }
                 if let Some(e) = error() {
                     span { class: "form-error", role: "alert", "{e}" }
                 }
             }
-            Button {
-                variant: ButtonVariant::Outline,
+            IconButton {
+                icon: rsx! { icons::Undo2 { class: "icon-svg".to_string() } },
+                label: "Restore",
                 disabled: busy(),
                 onclick: move |_| {
                     let id = restore_id.clone();
@@ -62,9 +63,12 @@ pub fn TrashRow(item: TrashItem, on_changed: EventHandler) -> Element {
                         }
                     });
                 },
-                "Restore"
             }
-            Button { variant: ButtonVariant::Ghost, onclick: move |_| confirm.set(true), "Delete forever" }
+            IconButton {
+                icon: rsx! { icons::Trash2 { class: "icon-svg".to_string() } },
+                label: "Delete forever",
+                onclick: move |_| confirm.set(true),
+            }
         }
         if confirm() {
             ConfirmDialog {

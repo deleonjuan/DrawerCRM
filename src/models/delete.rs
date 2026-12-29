@@ -122,3 +122,14 @@ pub struct TrashItem {
     pub parent: String,
     pub deleted_ago_secs: i64,
 }
+
+/// Which part of the trash a window shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TrashScope {
+    /// From the workspaces screen: only deleted spaces.
+    Spaces,
+    /// From a space's Bases screen: only its deleted bases.
+    Space(String),
+    /// From inside a base: what was deleted in it (tables, fields, records, folders), not bases or spaces.
+    Base(String),
+}

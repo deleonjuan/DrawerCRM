@@ -4,7 +4,7 @@
 use rusqlite::Connection;
 
 use super::{purge, view_service};
-use crate::models::{TrashItem, TrashKind, Trashed};
+use crate::models::{TrashItem, TrashKind, TrashScope, Trashed};
 use crate::server::constants::TRASH_RETENTION_DAYS;
 use crate::server::repos::field_repo;
 use crate::server::repos::{base_repo, folder_repo, link_repo, node_repo, record_repo, space_repo, table_repo, trash_repo};
@@ -264,15 +264,16 @@ pub fn purge_batch(c: &mut Connection, batch_id: &str) -> AppResult<()> {
     Ok(())
 }
 
-pub fn empty_trash(c: &mut Connection) -> AppResult<()> {
-    for item in trash_repo::list(c)? {
+/// Deletes forever everything `scope` shows.
+pub fn empty_trash(c: &mut Connection, scope: &TrashScope) -> AppResult<()> {
+    for item in trash_repo::list(c, scope)? {
         purge_batch(c, &item.id)?;
     }
     Ok(())
 }
 
-pub fn list_trash(c: &Connection) -> AppResult<Vec<TrashItem>> {
-    Ok(trash_repo::list(c)?)
+pub fn list_trash(c: &Connection, scope: &TrashScope) -> AppResult<Vec<TrashItem>> {
+    Ok(trash_repo::list(c, scope)?)
 }
 
 /// Removes for good what has been in the trash longer than the retention period.

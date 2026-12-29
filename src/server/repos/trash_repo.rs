@@ -1,7 +1,7 @@
 //! `trash_batch` rows and the deleted marks on the metadata tables (records: see `record_repo`).
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 
-use crate::models::{TrashItem, TrashKind};
+use crate::models::{TrashItem, TrashKind, TrashScope};
 use crate::server::ids::{new_id, TRASH};
 
 pub struct Batch {
@@ -75,8 +75,13 @@ pub fn delete_for_space(c: &Connection, space_id: &str) -> rusqlite::Result<usiz
 }
 
 /// Newest first, with where each item was.
-pub fn list(c: &Connection) -> rusqlite::Result<Vec<TrashItem>> {
-    let mut st = c.prepare(
+pub fn list(c: &Connection, scope: &TrashScope) -> rusqlite::Result<Vec<TrashItem>> {
+    let (filter, arg) = match scope {
+        TrashScope::Spaces => ("b.resource_type = 'space'", None),
+        TrashScope::Space(id) => ("b.resource_type = 'base' AND b.space_id = ?1", Some(id.as_str())),
+        TrashScope::Base(id) => ("b.resource_type NOT IN ('base', 'space') AND b.base_id = ?1", Some(id.as_str())),
+    };
+    let mut st = c.prepare(&format!(
         "SELECT b.id, b.resource_type, b.name, b.count,
                 CAST(strftime('%s','now') AS INTEGER) - CAST(strftime('%s', b.deleted_time) AS INTEGER),
                 COALESCE(CASE b.resource_type
@@ -86,10 +91,11 @@ pub fn list(c: &Connection) -> rusqlite::Result<Vec<TrashItem>> {
                   WHEN 'folder' THEN (SELECT name FROM base WHERE id = b.base_id)
                   WHEN 'base'   THEN (SELECT name FROM space WHERE id = b.space_id)
                 END, '')
-         FROM trash_batch b ORDER BY b.deleted_time DESC, b.rowid DESC",
-    )?;
+         FROM trash_batch b WHERE {filter} ORDER BY b.deleted_time DESC, b.rowid DESC",
+    ))?;
+    let args: Vec<&str> = arg.into_iter().collect();
     let rows = st
-        .query_map([], |r| {
+        .query_map(params_from_iter(args), |r| {
             let kind: String = r.get(1)?;
             Ok(TrashItem {
                 id: r.get(0)?,

@@ -1,3 +1,4 @@
+use dioxus::core::{current_scope_id, Runtime, ScopeId};
 use dioxus::prelude::*;
 
 use super::PageHeader;
@@ -20,20 +21,42 @@ struct DrawerContent {
 ///
 /// The body is a snapshot of the element; for live data pass a component that reads its own signals.
 #[derive(Clone, Copy)]
-pub struct DrawerCtl(Signal<Option<DrawerContent>>);
+pub struct DrawerCtl {
+    content: Signal<Option<DrawerContent>>,
+    /// True while it slides out; the content is dropped when that ends.
+    closing: Signal<bool>,
+    owner: ScopeId,
+}
+
+/// How long the slide takes (keep in sync with layout.css).
+const SLIDE_MS: u32 = 200;
 
 impl DrawerCtl {
     pub fn open(mut self, title: impl Into<String>, actions: Option<Element>, body: Element) {
-        self.0.set(Some(DrawerContent { title: title.into(), actions, body }));
+        self.closing.set(false);
+        self.content.set(Some(DrawerContent { title: title.into(), actions, body }));
     }
     pub fn close(mut self) {
-        self.0.set(None);
+        if self.content.peek().is_none() || *self.closing.peek() {
+            return;
+        }
+        self.closing.set(true);
+        Runtime::current().spawn(self.owner, async move {
+            let _ = document::eval(&format!("await new Promise(r => setTimeout(r, {SLIDE_MS})); dioxus.send(1);")).recv::<i32>().await;
+            // Still closing (not opened again in the meantime): drop it.
+            if *self.closing.peek() {
+                let (mut content, mut closing) = (self.content, self.closing);
+                content.set(None);
+                closing.set(false);
+            }
+        });
     }
 }
 
 pub fn provide_drawer() -> DrawerCtl {
-    let signal = use_signal(|| None);
-    use_context_provider(|| DrawerCtl(signal))
+    let content = use_signal(|| None);
+    let closing = use_signal(|| false);
+    use_context_provider(|| DrawerCtl { content, closing, owner: current_scope_id() })
 }
 
 pub fn use_drawer() -> DrawerCtl {
@@ -44,7 +67,7 @@ pub fn use_drawer() -> DrawerCtl {
 #[component]
 pub fn DrawerHost() -> Element {
     let ctl = use_drawer();
-    let Some(DrawerContent { title, actions, body }) = ctl.0.read().clone() else {
+    let Some(DrawerContent { title, actions, body }) = ctl.content.read().clone() else {
         return rsx! {};
     };
     let actions = rsx! {
@@ -56,9 +79,12 @@ pub fn DrawerHost() -> Element {
         }
     };
     rsx! {
-        aside { id: "drawer",
-            PageHeader { title, actions }
-            div { class: "page-body drawer-body", {body} }
+        aside { id: "drawer", class: if (ctl.closing)() { "closing" } else { "" },
+            // A fixed-width inner box, so the text doesn't reflow while the drawer's width animates.
+            div { class: "drawer-inner",
+                PageHeader { title, actions }
+                div { class: "page-body drawer-body", {body} }
+            }
         }
     }
 }
