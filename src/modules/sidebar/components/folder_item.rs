@@ -2,7 +2,8 @@ use dioxus::prelude::*;
 
 use super::table_item::TableItem;
 use crate::components::inline_edit::EditableText;
-use crate::models::NodeDto;
+use crate::components::item_menu::ItemMenu;
+use crate::models::{DeleteKind, NodeDto};
 use crate::modules::sidebar::hooks::{use_node_tree, Dragged};
 
 #[component]
@@ -16,6 +17,7 @@ pub fn FolderItem(node: NodeDto) -> Element {
     let drag_id = node.id.clone();
     let add_id = node.id.clone();
     let rename_node = node.clone();
+    let (menu_id, menu_name) = (node.resource_id.clone(), node.name.clone());
 
     rsx! {
         div {
@@ -62,6 +64,13 @@ pub fn FolderItem(node: NodeDto) -> Element {
                     tree.new_table(Some(add_id.clone()));
                 },
                 icons::Plus { class: "sidebar-svg".to_string() }
+            }
+            ItemMenu {
+                kind: DeleteKind::Folder,
+                id: menu_id,
+                name: menu_name,
+                class: "after-add",
+                on_deleted: move |_| tree.reload(),
             }
         }
         if open() {

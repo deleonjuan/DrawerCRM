@@ -29,3 +29,11 @@ pub fn name_taken(c: &Connection, base_id: &str, name: &str, except_id: Option<&
     .optional()
     .map(|r| r.is_some())
 }
+
+pub fn delete(c: &Connection, id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM base_node_folder WHERE id = ?1", [id])
+}
+
+pub fn delete_for_base(c: &Connection, base_id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM base_node_folder WHERE base_id = ?1", [base_id])
+}

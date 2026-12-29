@@ -42,3 +42,35 @@ pub fn append(c: &Connection, field_id: &str, from_id: &str, to_id: &str) -> rus
         params![field_id, from_id, to_id],
     )
 }
+
+/// Every edge touching these records, either side (when records are deleted).
+pub fn delete_for_records(c: &Connection, ids: &[String]) -> rusqlite::Result<usize> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let marks = vec!["?"; ids.len()].join(",");
+    c.execute(
+        &format!("DELETE FROM link_edge WHERE from_record_id IN ({marks}) OR to_record_id IN ({marks})"),
+        params_from_iter(ids.iter().chain(ids)),
+    )
+}
+
+pub fn delete_for_field(c: &Connection, field_id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM link_edge WHERE field_id = ?1", [field_id])
+}
+
+/// All `(from, to)` of a field, in link order.
+pub fn all_edges(c: &Connection, field_id: &str) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut st = c.prepare(r#"SELECT from_record_id, to_record_id FROM link_edge WHERE field_id = ?1 ORDER BY "order""#)?;
+    let rows = st.query_map([field_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+    rows
+}
+
+/// A duplicated link field starts with the same links.
+pub fn copy_field(c: &Connection, from_field: &str, to_field: &str) -> rusqlite::Result<usize> {
+    c.execute(
+        r#"INSERT INTO link_edge (field_id, from_record_id, to_record_id, "order")
+           SELECT ?2, from_record_id, to_record_id, "order" FROM link_edge WHERE field_id = ?1"#,
+        params![from_field, to_field],
+    )
+}

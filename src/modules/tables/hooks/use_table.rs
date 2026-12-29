@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use dioxus::core::{current_scope_id, Runtime, ScopeId};
 use dioxus::prelude::*;
 
@@ -29,6 +31,8 @@ impl TableData {
 pub struct TableState {
     pub data: Signal<Option<TableData>>,
     pub error: Signal<Option<String>>,
+    /// Ids of the records ticked in the grid.
+    pub selected: Signal<HashSet<String>>,
     /// Header search text; not saved (like Teable's search).
     pub search: Signal<String>,
     /// Bumped per reload so only the latest reload's rows are applied (fast typing in search).
@@ -43,20 +47,19 @@ pub struct TableState {
     owner: ScopeId,
 }
 
+async fn load_table(table_id: String) -> Result<TableData, ServerFnError> {
+    let table = get_table(table_id.clone()).await?;
+    let view = get_view(table_id.clone()).await?;
+    let records = list_records(table_id, 0, PAGE_SIZE, None).await?;
+    Ok(TableData { table, view, records })
+}
+
 /// Loads `table_id` and provides the state to the grid and header. The page is keyed by table
 /// id, so a different table gets a fresh state.
 pub fn use_table(table_id: String) -> TableState {
     let mut data = use_signal(|| None);
     let mut error = use_signal(|| None);
-    let loaded = use_resource(move || {
-        let table_id = table_id.clone();
-        async move {
-            let table = get_table(table_id.clone()).await?;
-            let view = get_view(table_id.clone()).await?;
-            let records = list_records(table_id, 0, PAGE_SIZE, None).await?;
-            Ok::<_, ServerFnError>(TableData { table, view, records })
-        }
-    });
+    let loaded = use_resource(move || load_table(table_id.clone()));
     use_effect(move || match &*loaded.read() {
         Some(Ok(d)) => {
             data.set(Some(d.clone()));
@@ -65,13 +68,14 @@ pub fn use_table(table_id: String) -> TableState {
         Some(Err(e)) => error.set(Some(e.to_string())),
         None => {}
     });
+    let selected = use_signal(HashSet::new);
     let search = use_signal(String::new);
     let reload_seq = use_signal(|| 0);
     let filter_saves = use_save_queue();
     let sort_saves = use_save_queue();
     let width_saves = use_save_queue();
     let owner = current_scope_id();
-    use_context_provider(|| TableState { data, error, search, reload_seq, filter_saves, sort_saves, width_saves, owner })
+    use_context_provider(|| TableState { data, error, selected, search, reload_seq, filter_saves, sort_saves, width_saves, owner })
 }
 
 pub fn use_table_state() -> TableState {
@@ -221,6 +225,37 @@ impl TableState {
             .as_ref()
             .and_then(|d| d.view.column_meta.get(field_id).and_then(|m| m.width))
             .unwrap_or(crate::modules::tables::constants::FIELD_COL_PX)
+    }
+
+    /// Fetch everything again (fields, view and rows), e.g. after deleting or duplicating a field.
+    pub fn reload_all(self) {
+        let Some(table_id) = self.table_id() else { return };
+        self.spawn(async move {
+            let mut data = self.data;
+            match load_table(table_id).await {
+                Ok(d) => data.set(Some(d)),
+                Err(e) => self.report(e),
+            }
+        });
+    }
+
+    pub fn toggle_selected(mut self, record_id: &str) {
+        let mut s = self.selected.write();
+        if !s.remove(record_id) {
+            s.insert(record_id.to_string());
+        }
+    }
+
+    pub fn set_selection(mut self, ids: HashSet<String>) {
+        self.selected.set(ids);
+    }
+
+    /// Takes deleted records out of the grid (and the selection).
+    pub fn remove_records(mut self, ids: &[String]) {
+        if let Some(d) = self.data.write().as_mut() {
+            d.records.retain(|r| !ids.contains(&r.id));
+        }
+        self.selected.write().retain(|i| !ids.contains(i));
     }
 
     pub fn push_record(mut self, record: RecordDto) {

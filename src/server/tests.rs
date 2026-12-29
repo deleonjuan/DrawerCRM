@@ -981,3 +981,216 @@ mod edit_field {
         assert!(view_service::set_column_width(&c, &view, "fldNope", 100).is_err());
     }
 }
+
+mod deletes {
+    use super::setup;
+    use crate::models::{
+        CellValue as V, Conjunction, DeleteKind, FieldDto, FieldOptions as O, FieldType as T, FilterCondition, FilterGroup,
+        FilterItem, FilterOperator, LinkRef, Relationship, SortItem, SortOrder, TableDto,
+    };
+    use crate::server::services::{
+        base_service, field_service as fs, node_service, purge, record_service as rs, space_service, table_service as ts,
+        view_service,
+    };
+    use rusqlite::Connection;
+
+    fn count(c: &Connection, sql: &str) -> i64 {
+        c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn links(ids: &[&String]) -> V {
+        V::Links(ids.iter().map(|i| LinkRef { id: (*i).clone(), title: String::new() }).collect())
+    }
+
+    /// People (Ann, Bob, Cy) -> Company (Acme, Beta) (manyOne, two-way); returns tables, link fields, record ids.
+    struct Fx {
+        c: Connection,
+        people: TableDto,
+        cos: TableDto,
+        company: FieldDto,
+        staff: FieldDto,
+        p: Vec<String>,
+        co: Vec<String>,
+    }
+
+    fn fx() -> Fx {
+        let (mut c, base) = setup();
+        let people = ts::create_table(&mut c, &base, None, Some("People".into())).unwrap();
+        let cos = ts::create_table(&mut c, &base, None, Some("Companies".into())).unwrap();
+        let o = O::Link { foreign_table_id: cos.id.clone(), relationship: Relationship::ManyOne, symmetric_field_id: None, is_one_way: false, title_field_id: None };
+        let company = fs::create_field(&mut c, &people.id, None, T::Link, Some(o)).unwrap();
+        let cos = ts::get_table(&c, &cos.id).unwrap();
+        let staff = cos.fields.iter().find(|f| f.field_type == T::Link).unwrap().clone();
+        let ids = |c: &Connection, t: &TableDto, names: [&str; 3]| {
+            let recs = rs::list_records(c, &t.id, 0, 10, None).unwrap();
+            for (r, n) in recs.iter().zip(names) {
+                rs::update_cell(c, &t.id, &r.id, &t.fields[0].id, V::Text(n.into())).unwrap();
+            }
+            recs.into_iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+        let p = ids(&c, &people, ["Ann", "Bob", "Cy"]);
+        let co = ids(&c, &cos, ["Acme", "Beta", "Gamma"]);
+        rs::update_cell(&c, &people.id, &p[0], &company.id, links(&[&co[0]])).unwrap();
+        rs::update_cell(&c, &people.id, &p[1], &company.id, links(&[&co[0]])).unwrap();
+        rs::update_cell(&c, &people.id, &p[2], &company.id, links(&[&co[1]])).unwrap();
+        Fx { c, people, cos, company, staff, p, co }
+    }
+
+    #[test]
+    fn deleting_records_removes_their_links() {
+        let mut f = fx();
+        assert_eq!(count(&f.c, "SELECT COUNT(*) FROM link_edge"), 6);
+        let gone = rs::delete_records(&mut f.c, &f.cos.id, vec![f.co[0].clone(), "recNope".into()]).unwrap();
+        assert_eq!(gone, [f.co[0].clone()]);
+        // Both directions of Acme's two links are gone; Ann and Bob keep their rows, with no company.
+        assert_eq!(count(&f.c, "SELECT COUNT(*) FROM link_edge"), 2);
+        let rows = rs::list_records(&f.c, &f.people.id, 0, 10, None).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].cells[&f.company.id], V::Null);
+        assert_eq!(rs::list_records(&f.c, &f.cos.id, 0, 10, None).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn deleting_fields() {
+        let mut f = fx();
+        let extra = fs::create_field(&mut f.c, &f.people.id, Some("Age".into()), T::Number, None).unwrap();
+        let view = view_service::default_view(&f.c, &f.people.id).unwrap().id;
+        let cond = FilterCondition { field_id: extra.id.clone(), operator: FilterOperator::Gt, value: Some("1".into()) };
+        view_service::set_filter(&f.c, &view, Some(FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] })).unwrap();
+        view_service::set_sort(&f.c, &view, vec![SortItem { field_id: extra.id.clone(), order: SortOrder::Asc }]).unwrap();
+        view_service::set_hidden(&f.c, &view, &[extra.id.clone()], true).unwrap();
+
+        // The summary counts what depends on it; the primary field is protected.
+        assert!(fs::delete_field(&mut f.c, &f.people.fields[0].id).is_err());
+        assert_eq!(purge::describe(&f.c, DeleteKind::Field, &f.company.id).unwrap().fields, 2);
+
+        fs::delete_field(&mut f.c, &extra.id).unwrap();
+        let v = view_service::default_view(&f.c, &f.people.id).unwrap();
+        assert!(v.filter.is_none() && v.sort.is_empty() && v.column_meta.is_empty());
+        let cols: Vec<String> = f.c.prepare("SELECT name FROM pragma_table_info(?1)").unwrap()
+            .query_map([format!("t_{}", f.people.id)], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert!(!cols.iter().any(|c| c.contains(&extra.id)));
+
+        // A two-way link takes its mirror and every edge with it.
+        let removed = fs::delete_field(&mut f.c, &f.company.id).unwrap();
+        assert_eq!(removed.len(), 2);
+        assert_eq!(count(&f.c, "SELECT COUNT(*) FROM link_edge"), 0);
+        assert_eq!(ts::get_table(&f.c, &f.cos.id).unwrap().fields.len(), 1);
+        let _ = &f.staff;
+    }
+
+    #[test]
+    fn deleting_a_table_cleans_up_links_and_dependents() {
+        let mut f = fx();
+        let rollup = fs::create_field(&mut f.c, &f.people.id, Some("N".into()), T::Lookup,
+            Some(O::Lookup { link_field_id: f.company.id.clone(), lookup_field_id: f.cos.fields[0].id.clone() })).unwrap();
+        ts::delete_table(&mut f.c, &f.cos.id).unwrap();
+        assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM sqlite_master WHERE name = 't_{}'", f.cos.id)), 0);
+        assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM field WHERE table_id = '{}'", f.cos.id)), 0);
+        assert_eq!(count(&f.c, "SELECT COUNT(*) FROM link_edge"), 0);
+        assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM base_node WHERE resource_id = '{}'", f.cos.id)), 0);
+        assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM view WHERE table_id = '{}'", f.cos.id)), 0);
+        // People lost its link field; the lookup that used it is flagged, and the table still lists.
+        let t = ts::get_table(&f.c, &f.people.id).unwrap();
+        assert!(t.fields.iter().all(|x| x.id != f.company.id));
+        assert!(t.fields.iter().find(|x| x.id == rollup.id).unwrap().has_error);
+        assert_eq!(rs::list_records(&f.c, &f.people.id, 0, 10, None).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn folders_bases_and_spaces() {
+        let (mut c, base) = setup();
+        let folder = node_service::create_folder(&mut c, &base, None).unwrap();
+        let t = ts::create_table(&mut c, &base, Some(&folder.id), None).unwrap();
+        assert!(node_service::delete_folder(&mut c, &folder.resource_id).is_err()); // not empty
+        ts::delete_table(&mut c, &t.id).unwrap();
+        node_service::delete_folder(&mut c, &folder.resource_id).unwrap();
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM base_node_folder"), 0);
+
+        let t2 = ts::create_table(&mut c, &base, None, None).unwrap();
+        let space = base_service::require_base(&c, &base).unwrap().space_id;
+        let s = purge::describe(&c, DeleteKind::Space, &space).unwrap();
+        assert_eq!((s.bases, s.tables, s.records), (1, 1, 3));
+        assert_eq!(s.describe(), "This deletes 1 base, 1 table and 3 records.");
+        let _ = t2;
+        base_service::open_base(&mut c, &base).unwrap();
+        space_service::delete_space(&mut c, &space).unwrap();
+        for q in ["space", "base", "table_meta", "field", "view", "base_node", "last_visit", "link_edge"] {
+            assert_eq!(count(&c, &format!("SELECT COUNT(*) FROM {q}")), 0, "{q}");
+        }
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 't\\_%' ESCAPE '\\'"), 0);
+
+        let (mut c, base) = setup();
+        ts::create_table(&mut c, &base, None, None).unwrap();
+        base_service::delete_base(&mut c, &base).unwrap();
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM table_meta"), 0);
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM space"), 1);
+    }
+
+    #[test]
+    fn duplicating_records_and_fields() {
+        let mut f = fx();
+        let new = rs::duplicate_records(&mut f.c, &f.people.id, vec![f.p[0].clone()]).unwrap();
+        assert_eq!(new.len(), 1);
+        assert_ne!(new[0].id, f.p[0]);
+        assert_eq!(new[0].cells[&f.people.fields[0].id], V::Text("Ann".into()));
+        assert_eq!(new[0].cells[&f.company.id].as_links()[0].title, "Acme");
+        assert_eq!(rs::list_records(&f.c, &f.people.id, 0, 10, None).unwrap().len(), 4);
+        // Acme's people (oneMany side) aren't copied onto a copy of Acme: that would take them from it.
+        let acme = rs::duplicate_records(&mut f.c, &f.cos.id, vec![f.co[0].clone()]).unwrap();
+        assert_eq!(acme[0].cells[&f.staff.id], V::Null);
+
+        let name = f.people.fields[0].clone();
+        let copy = fs::duplicate_field(&mut f.c, &name.id, true).unwrap();
+        assert_eq!((copy.name.as_str(), copy.is_primary), ("Name copy", false));
+        assert_eq!(rs::list_records(&f.c, &f.people.id, 0, 10, None).unwrap()[1].cells[&copy.id], V::Text("Bob".into()));
+        let names: Vec<String> = ts::get_table(&f.c, &f.people.id).unwrap().fields.into_iter().map(|x| x.name).collect();
+        assert_eq!(names[..2], ["Name", "Name copy"]);
+
+        let link_copy = fs::duplicate_field(&mut f.c, &f.company.id, true).unwrap();
+        assert!(matches!(link_copy.options, Some(O::Link { is_one_way: true, symmetric_field_id: None, .. })));
+        assert_eq!(rs::list_records(&f.c, &f.people.id, 0, 10, None).unwrap()[2].cells[&link_copy.id].as_links()[0].title, "Beta");
+        let empty = fs::duplicate_field(&mut f.c, &f.company.id, false).unwrap();
+        assert_eq!(rs::list_records(&f.c, &f.people.id, 0, 10, None).unwrap()[0].cells[&empty.id], V::Null);
+
+        let created = fs::create_field(&mut f.c, &f.people.id, None, T::CreatedTime, None).unwrap();
+        assert!(fs::duplicate_field(&mut f.c, &created.id, true).is_err());
+        assert!(fs::create_field(&mut f.c, &f.people.id, None, T::CreatedTime, None).is_err());
+    }
+
+    #[test]
+    fn duplicating_a_table() {
+        let mut f = fx();
+        // A self-link (Parent) on People, plus a hidden column and a sort to carry over.
+        let o = O::Link { foreign_table_id: f.people.id.clone(), relationship: Relationship::ManyOne, symmetric_field_id: None, is_one_way: true, title_field_id: None };
+        let parent = fs::create_field(&mut f.c, &f.people.id, Some("Parent".into()), T::Link, Some(o)).unwrap();
+        rs::update_cell(&f.c, &f.people.id, &f.p[1], &parent.id, links(&[&f.p[0]])).unwrap();
+        let view = view_service::default_view(&f.c, &f.people.id).unwrap().id;
+        view_service::set_sort(&f.c, &view, vec![SortItem { field_id: f.people.fields[0].id.clone(), order: SortOrder::Desc }]).unwrap();
+
+        let copy = ts::duplicate_table(&mut f.c, &f.people.id, true).unwrap();
+        assert_eq!(copy.name, "People copy");
+        assert_eq!(copy.fields.len(), f.people.fields.len() + 2);
+        let find = |n: &str| copy.fields.iter().find(|x| x.name == n).unwrap().clone();
+        let c_company = copy.fields.iter().find(|x| x.field_type == T::Link && x.link().is_some_and(|l| l.0 == f.cos.id)).unwrap().clone();
+        let c_parent = find("Parent");
+        // Links to other tables become one-way; a self-link points at the copy.
+        assert!(matches!(c_company.options, Some(O::Link { is_one_way: true, symmetric_field_id: None, .. })));
+        assert_eq!(c_parent.link().unwrap().0, copy.id);
+        let rows = rs::list_records(&f.c, &copy.id, 0, 10, None).unwrap();
+        let names: Vec<&str> = rows.iter().map(|r| r.cells[&copy.fields[0].id].as_text()).collect();
+        assert_eq!(names, ["Cy", "Bob", "Ann"]); // sorted as the original view is
+        assert_eq!(rows[0].cells[&c_company.id].as_links()[0].title, "Beta");
+        assert_eq!(rows[1].cells[&c_parent.id].as_links()[0].title, "Ann");
+        assert!(rows.iter().all(|r| f.p.iter().all(|p| *p != r.id))); // new record ids
+        // The original is untouched, the copy sits right after it in the sidebar.
+        assert_eq!(rs::list_records(&f.c, &f.people.id, 0, 10, None).unwrap().len(), 3);
+        let tree = node_service::tree(&f.c, &f.people.base_id).unwrap();
+        let order: Vec<&str> = tree.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(order, ["People", "People copy", "Companies"]);
+        // Without data: same fields, no rows.
+        let empty = ts::duplicate_table(&mut f.c, &f.people.id, false).unwrap();
+        assert_eq!(empty.name, "People copy 2");
+        assert!(rs::list_records(&f.c, &empty.id, 0, 10, None).unwrap().is_empty());
+    }
+}

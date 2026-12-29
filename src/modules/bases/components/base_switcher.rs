@@ -1,6 +1,8 @@
 use dioxus::prelude::*;
 
 use crate::components::dropdown::{Dropdown, DropdownItem};
+use crate::components::item_menu::ItemMenu;
+use crate::models::DeleteKind;
 use crate::modules::bases::queries::list_bases;
 use crate::modules::bases::use_current_base;
 use crate::routes::Route;
@@ -28,6 +30,7 @@ pub fn BaseSwitcher() -> Element {
         .map(|i| DropdownItem { id: i.base.id, label: i.base.name })
         .collect();
     let space_id = base.space_id.clone();
+    let (menu_id, menu_name, after_delete) = (base.id.clone(), base.name.clone(), base.space_id.clone());
 
     rsx! {
         div { class: "base-switcher",
@@ -48,6 +51,14 @@ pub fn BaseSwitcher() -> Element {
                 class: "base-switcher-trigger",
                 on_select: move |id: String| {
                     nav.push(Route::BaseHome { base_id: id });
+                },
+            }
+            ItemMenu {
+                kind: DeleteKind::Base,
+                id: menu_id,
+                name: menu_name,
+                on_deleted: move |_| {
+                    nav.push(Route::SpacePage { space_id: after_delete.clone() });
                 },
             }
         }

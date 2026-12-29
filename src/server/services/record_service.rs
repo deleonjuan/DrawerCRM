@@ -58,14 +58,7 @@ pub fn create_record(c: &Connection, table_id: &str) -> AppResult<RecordDto> {
     let t = require_table(c, table_id)?;
     let (id, _) = record_repo::insert(c, &t.db_table_name)?;
     // Read the new row back so auto fields (auto number, created time) already have their values.
-    let fields = field_repo::list(c, table_id)?;
-    let ctx = record_query::QueryCtx::load(c, &fields, &t.db_table_name)?;
-    let exprs: HashMap<String, String> = ctx.computed.iter().map(|(k, x)| (k.clone(), x.sql.clone())).collect();
-    let mut rows = record_repo::list(
-        c, &t.db_table_name, &fields, "WHERE __id = ?", vec![rusqlite::types::Value::Text(id)], "", 0, 1, &exprs,
-    )?;
-    finish_records(c, &fields, &ctx, &mut rows)?;
-    rows.pop().ok_or(AppError::NotFound("record"))
+    fetch_records(c, table_id, &t.db_table_name, &[id])?.pop().ok_or(AppError::NotFound("record"))
 }
 
 /// Writes one cell after checking the field belongs to the table and the value fits its type.
@@ -148,4 +141,61 @@ pub(super) fn normalize(f: &FieldDto, value: CellValue) -> AppResult<(CellValue,
         }
         _ => return Err(AppError::Invalid("That value doesn't fit this field".into())),
     })
+}
+
+/// These records as `list_records` shows them, in row order.
+fn fetch_records(c: &Connection, table_id: &str, db_table: &str, ids: &[String]) -> AppResult<Vec<RecordDto>> {
+    let fields = field_repo::list(c, table_id)?;
+    let ctx = record_query::QueryCtx::load(c, &fields, db_table)?;
+    let exprs: HashMap<String, String> = ctx.computed.iter().map(|(k, x)| (k.clone(), x.sql.clone())).collect();
+    let marks = vec!["?"; ids.len()].join(",");
+    let params = ids.iter().map(|i| rusqlite::types::Value::Text(i.clone())).collect();
+    let mut rows = record_repo::list(
+        c, db_table, &fields, &format!("WHERE __id IN ({marks})"), params, "ORDER BY __auto_number", 0, ids.len() as u32, &exprs,
+    )?;
+    finish_records(c, &fields, &ctx, &mut rows)?;
+    Ok(rows)
+}
+
+/// Only ids that exist in the table, each once.
+fn existing_ids(c: &Connection, db_table: &str, ids: Vec<String>) -> AppResult<Vec<String>> {
+    let mut seen = Vec::new();
+    for id in ids {
+        if !seen.contains(&id) && record_repo::count_existing(c, db_table, &[id.clone()])? == 1 {
+            seen.push(id);
+        }
+    }
+    Ok(seen)
+}
+
+/// Deletes records and every link to or from them. Returns the ids deleted.
+pub fn delete_records(c: &mut Connection, table_id: &str, ids: Vec<String>) -> AppResult<Vec<String>> {
+    let t = require_table(c, table_id)?;
+    let ids = existing_ids(c, &t.db_table_name, ids)?;
+    let tx = c.transaction()?;
+    crate::server::repos::link_repo::delete_for_records(&tx, &ids)?;
+    record_repo::delete_rows(&tx, &t.db_table_name, &ids)?;
+    tx.commit()?;
+    Ok(ids)
+}
+
+/// Copies of these records (stored values and links), as new rows at the end.
+pub fn duplicate_records(c: &mut Connection, table_id: &str, ids: Vec<String>) -> AppResult<Vec<RecordDto>> {
+    let t = require_table(c, table_id)?;
+    let ids = existing_ids(c, &t.db_table_name, ids)?;
+    let fields = field_repo::list(c, table_id)?;
+    let cols: Vec<String> =
+        fields.iter().filter(|f| f.dto.field_type.is_plain()).map(|f| f.db_field_name.clone()).collect();
+    let tx = c.transaction()?;
+    let mut new_ids = Vec::new();
+    for old in &ids {
+        let new = crate::server::ids::new_id(crate::server::ids::RECORD);
+        record_repo::copy_row(&tx, &t.db_table_name, &t.db_table_name, &cols, &cols, old, &new)?;
+        for f in fields.iter().filter(|f| f.dto.field_type == FieldType::Link) {
+            link_service::copy_links(&tx, f, old, &new)?;
+        }
+        new_ids.push(new);
+    }
+    tx.commit()?;
+    fetch_records(c, table_id, &t.db_table_name, &new_ids)
 }

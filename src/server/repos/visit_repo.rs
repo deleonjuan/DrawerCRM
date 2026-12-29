@@ -25,3 +25,7 @@ pub fn latest(c: &Connection, resource_type: &str, parent_id: &str) -> rusqlite:
     )
     .optional()
 }
+
+pub fn delete(c: &Connection, resource_type: &str, resource_id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM last_visit WHERE resource_type = ?1 AND resource_id = ?2", params![resource_type, resource_id])
+}

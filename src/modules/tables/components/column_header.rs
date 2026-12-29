@@ -4,11 +4,12 @@ use super::add_field_form::AddFieldForm;
 use crate::components::inline_edit::EditableText;
 use crate::components::popover::Popover;
 use crate::components::ui::table::TableHead;
-use crate::models::{FieldDto, SortItem, SortOrder, MAX_COLUMN_PX, MIN_COLUMN_PX};
+use crate::components::item_menu::DeleteDialog;
+use crate::models::{DeleteKind, FieldDto, SortItem, SortOrder, MAX_COLUMN_PX, MIN_COLUMN_PX};
 use crate::modules::layout::use_drawer;
 use crate::modules::tables::helpers::{field_type_glyph, field_type_label};
 use crate::modules::tables::hooks::use_table_state;
-use crate::modules::tables::queries::{move_field, rename_field};
+use crate::modules::tables::queries::{duplicate_field, move_field, rename_field};
 
 /// Which header is being dragged and which one it's over (shared by all headers of the grid).
 #[derive(Clone, Copy)]
@@ -58,6 +59,20 @@ pub fn ColumnHeader(field: FieldDto) -> Element {
     let edited = use_callback(move |f: FieldDto| {
         state.replace_field(f);
         state.reload();
+    });
+
+    let mut confirm_delete = use_signal(|| false);
+    let duplicate = use_callback({
+        let id = field.id.clone();
+        move |_: ()| {
+            let id = id.clone();
+            state.spawn(async move {
+                match duplicate_field(id, true).await {
+                    Ok(_) => state.reload_all(),
+                    Err(e) => state.report(e),
+                }
+            });
+        }
     });
 
     let (own, drop_id) = (field.id.clone(), field.id.clone());
@@ -145,10 +160,30 @@ pub fn ColumnHeader(field: FieldDto) -> Element {
                             icons::ChevronDown { class: "icon-svg".to_string() }
                         }
                     },
-                    ColumnMenu { field: field.clone(), on_done: move |_| menu_open.set(false), edited, insert_left, insert_right }
+                    ColumnMenu {
+                        field: field.clone(),
+                        on_done: move |_| menu_open.set(false),
+                        edited,
+                        insert_left,
+                        insert_right,
+                        duplicate,
+                        on_delete: move |_| confirm_delete.set(true),
+                    }
                 }
           }
             ResizeHandle { field_id: field.id.clone() }
+            if confirm_delete() {
+                DeleteDialog {
+                    kind: DeleteKind::Field,
+                    id: field.id.clone(),
+                    name: field.name.clone(),
+                    on_close: move |_| confirm_delete.set(false),
+                    on_deleted: move |_| {
+                        confirm_delete.set(false);
+                        state.reload_all();
+                    },
+                }
+            }
         }
     }
 }
@@ -172,6 +207,8 @@ fn ColumnMenu(
     edited: Callback<FieldDto>,
     insert_left: Callback<FieldDto>,
     insert_right: Callback<FieldDto>,
+    duplicate: Callback<()>,
+    on_delete: EventHandler,
 ) -> Element {
     let state = use_table_state();
     let drawer = use_drawer();
@@ -225,6 +262,17 @@ fn ColumnMenu(
             li {
                 button {
                     class: "tb-option",
+                    onclick: move |_| {
+                        on_done.call(());
+                        duplicate.call(());
+                    },
+                    span { class: "tb-btn-icon", icons::Copy { class: "icon-svg".to_string() } }
+                    "Duplicate field"
+                }
+            }
+            li {
+                button {
+                    class: "tb-option",
                     onclick: {
                         let o = open_form.clone();
                         move |_| o("Add field", None, insert_left)
@@ -262,6 +310,19 @@ fn ColumnMenu(
                         span { class: "tb-btn-icon", icons::EyeOff { class: "icon-svg".to_string() } }
                         "Hide field"
                     }
+                }
+            }
+            li {
+                button {
+                    class: "tb-option danger",
+                    disabled: field.is_primary,
+                    title: if field.is_primary { "The primary field can't be deleted" } else { "" },
+                    onclick: move |_| {
+                        on_done.call(());
+                        on_delete.call(());
+                    },
+                    span { class: "tb-btn-icon", icons::Trash2 { class: "icon-svg".to_string() } }
+                    "Delete field"
                 }
             }
         }

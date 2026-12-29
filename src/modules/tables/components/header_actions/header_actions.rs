@@ -4,6 +4,7 @@ use super::add_record_button::AddRecordButton;
 use super::filter_menu::FilterMenu;
 use super::hide_fields_menu::HideFieldsMenu;
 use super::sort_menu::SortMenu;
+use super::selection_bar::SelectionBar;
 use super::table_search::TableSearch;
 use crate::components::button_group::ButtonGroup;
 use crate::modules::tables::hooks::use_table_state;
@@ -16,12 +17,13 @@ pub fn TableHeaderActions() -> Element {
     };
 
     rsx! {
-        AddRecordButton { table_id }
+        AddRecordButton { table_id: table_id.clone() }
         ButtonGroup { label: "View options",
             HideFieldsMenu {}
             FilterMenu {}
             SortMenu {}
         }
+        SelectionBar { table_id }
         TableSearch {}
     }
 }

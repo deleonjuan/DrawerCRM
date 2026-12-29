@@ -1,7 +1,8 @@
 use dioxus::prelude::*;
 
 use crate::components::inline_edit::EditableText;
-use crate::models::NodeDto;
+use crate::components::item_menu::ItemMenu;
+use crate::models::{DeleteKind, NodeDto};
 use crate::modules::sidebar::hooks::{use_node_tree, Dragged};
 use crate::routes::Route;
 
@@ -32,6 +33,8 @@ pub fn TableItem(node: NodeDto, #[props(default)] nested: bool) -> Element {
     let drop_id = node.id.clone();
     let parent_id = node.parent_id.clone();
     let rename_node = node.clone();
+    let base_for_delete = route.base_id().map(String::from);
+    let (menu_id, menu_name, dup_id) = (node.resource_id.clone(), node.name.clone(), node.resource_id.clone());
 
     rsx! {
         div {
@@ -58,6 +61,19 @@ pub fn TableItem(node: NodeDto, #[props(default)] nested: bool) -> Element {
                 value: node.name.clone(),
                 start_editing,
                 on_commit: move |name| tree.rename(rename_node.clone(), name),
+            }
+            ItemMenu {
+                kind: DeleteKind::Table,
+                id: menu_id,
+                name: menu_name,
+                on_duplicate: move |_| tree.duplicate_table(dup_id.clone()),
+                on_deleted: move |_| {
+                    tree.reload();
+                    // Leave the table if it was the one open.
+                    if let (true, Some(base_id)) = (selected, base_for_delete.clone()) {
+                        nav.push(Route::BaseHome { base_id });
+                    }
+                },
             }
         }
     }

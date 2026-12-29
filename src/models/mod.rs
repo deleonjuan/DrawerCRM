@@ -1,5 +1,6 @@
 //! DTOs shared by the client and the server (serde only, no server deps).
 mod base;
+mod delete;
 mod field;
 mod node;
 mod record;
@@ -7,6 +8,7 @@ mod space;
 mod table;
 mod view;
 
+pub use delete::{DeleteKind, DeleteSummary};
 pub use base::{BaseDto, BaseListItem};
 pub use field::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_COLUMN_PX, MAX_PRECISION, MAX_RATING, MIN_COLUMN_PX};
 pub use node::{NodeDto, NodeKind};

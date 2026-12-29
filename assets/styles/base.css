@@ -34,3 +34,4 @@ html, body { margin: 0; height: 100%; background: transparent; color: #fff;
 .btn-group .icon-btn { border: 0; background: none; width: 32px; height: 32px; }
 .btn-group .icon-btn:hover { background: rgba(255,255,255,.1); }
 .btn-group .icon-btn.active { background: rgba(10,132,255,.16); }
+.icon-btn:disabled { opacity: .35; cursor: default; pointer-events: none; }

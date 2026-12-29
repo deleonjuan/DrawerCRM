@@ -59,3 +59,13 @@ pub fn list_in_space(c: &Connection, space_id: &str) -> rusqlite::Result<Vec<Bas
         .collect();
     rows
 }
+
+pub fn delete(c: &Connection, id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM base WHERE id = ?1", [id])
+}
+
+pub fn ids_in_space(c: &Connection, space_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT id FROM base WHERE space_id = ?1")?;
+    let rows = st.query_map([space_id], |r| r.get(0))?.collect();
+    rows
+}

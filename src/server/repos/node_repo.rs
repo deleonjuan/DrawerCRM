@@ -95,3 +95,34 @@ pub fn list_named(c: &Connection, base_id: &str) -> rusqlite::Result<Vec<NodeDto
     })?;
     rows.filter_map(|r| r.transpose()).collect()
 }
+
+/// Where a table or folder sits: `(node id, parent node id, order)`.
+pub fn position_of(c: &Connection, resource_type: &str, resource_id: &str) -> rusqlite::Result<Option<(String, Option<String>, f64)>> {
+    c.query_row(
+        r#"SELECT id, parent_id, "order" FROM base_node WHERE resource_type = ?1 AND resource_id = ?2"#,
+        params![resource_type, resource_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+}
+
+/// The smallest order after `after` among the siblings under `parent_id`.
+pub fn next_order(c: &Connection, base_id: &str, parent_id: Option<&str>, after: f64) -> rusqlite::Result<Option<f64>> {
+    c.query_row(
+        r#"SELECT MIN("order") FROM base_node WHERE base_id = ?1 AND parent_id IS ?2 AND "order" > ?3"#,
+        params![base_id, parent_id, after],
+        |r| r.get(0),
+    )
+}
+
+pub fn has_children(c: &Connection, node_id: &str) -> rusqlite::Result<bool> {
+    c.query_row("SELECT 1 FROM base_node WHERE parent_id = ?1 LIMIT 1", [node_id], |_| Ok(())).optional().map(|r| r.is_some())
+}
+
+pub fn delete_resource(c: &Connection, resource_type: &str, resource_id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM base_node WHERE resource_type = ?1 AND resource_id = ?2", params![resource_type, resource_id])
+}
+
+pub fn delete_for_base(c: &Connection, base_id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM base_node WHERE base_id = ?1", [base_id])
+}

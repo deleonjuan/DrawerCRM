@@ -26,3 +26,7 @@ pub fn names(c: &Connection) -> rusqlite::Result<Vec<String>> {
     let rows = st.query_map([], |r| r.get(0))?.collect();
     rows
 }
+
+pub fn delete(c: &Connection, id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM space WHERE id = ?1", [id])
+}

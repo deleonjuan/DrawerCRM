@@ -45,3 +45,10 @@ pub fn open_base(c: &mut Connection, base_id: &str) -> AppResult<BaseDto> {
     tx.commit()?;
     Ok(base)
 }
+
+pub fn delete_base(c: &mut Connection, base_id: &str) -> AppResult<()> {
+    require_base(c, base_id)?;
+    let tx = c.transaction()?;
+    super::purge::purge_base(&tx, base_id)?;
+    Ok(tx.commit()?)
+}

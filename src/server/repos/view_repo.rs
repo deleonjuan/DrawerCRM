@@ -74,3 +74,7 @@ pub fn save(c: &Connection, view: &ViewDto) -> rusqlite::Result<usize> {
         ],
     )
 }
+
+pub fn delete_for_table(c: &Connection, table_id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM view WHERE table_id = ?1", [table_id])
+}

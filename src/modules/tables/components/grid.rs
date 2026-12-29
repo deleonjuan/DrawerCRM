@@ -22,6 +22,8 @@ pub fn Grid() -> Element {
         return rsx! { p { class: "grid-loading", "Loading…" } };
     };
     let table_id = data.table.id.clone();
+    let selected = (state.selected)();
+    let all_ids: Vec<String> = data.records.iter().map(|r| r.id.clone()).collect();
     let fields = data.visible_fields();
     let widths: Vec<u32> =
         fields.iter().map(|f| data.view.column_meta.get(&f.id).and_then(|m| m.width).unwrap_or(FIELD_COL_PX)).collect();
@@ -39,7 +41,20 @@ pub fn Grid() -> Element {
                 }
                 TableHeader { class: "tg-header",
                     TableRow { class: "tg-row",
-                        TableHead { class: "tg-index tg-frozen" }
+                        TableHead { class: "tg-index tg-frozen",
+                            input {
+                                r#type: "checkbox",
+                                class: "tg-select",
+                                aria_label: "Select all records",
+                                checked: !all_ids.is_empty() && all_ids.iter().all(|i| selected.contains(i)),
+                                onchange: {
+                                    let all_ids = all_ids.clone();
+                                    move |e: Event<FormData>| {
+                                        state.set_selection(if e.checked() { all_ids.iter().cloned().collect() } else { Default::default() })
+                                    }
+                                },
+                            }
+                        }
                         for field in fields.iter().cloned() {
                             ColumnHeader { key: "{field.id}", field }
                         }
@@ -49,7 +64,19 @@ pub fn Grid() -> Element {
                 TableBody {
                     for (i, record) in data.records.into_iter().enumerate() {
                         TableRow { key: "{record.id}", class: "tg-row",
-                            TableCell { class: "tg-index tg-frozen", "{i + 1}" }
+                            TableCell { class: if selected.contains(&record.id) { "tg-index tg-frozen tg-checked" } else { "tg-index tg-frozen" },
+                                span { class: "tg-rownum", "{i + 1}" }
+                                input {
+                                    r#type: "checkbox",
+                                    class: "tg-select",
+                                    aria_label: "Select record {i + 1}",
+                                    checked: selected.contains(&record.id),
+                                    onchange: {
+                                        let id = record.id.clone();
+                                        move |_| state.toggle_selected(&id)
+                                    },
+                                }
+                            }
                             for field in fields.iter().cloned() {
                                 TableCell {
                                     key: "{field.id}",

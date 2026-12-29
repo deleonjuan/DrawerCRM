@@ -89,6 +89,12 @@ pub fn create_field(
     options: Option<FieldOptions>,
 ) -> AppResult<FieldDto> {
     let table = require_table(c, table_id)?;
+    // An auto field reads a system column, which a table has only once.
+    if let Some(col) = field_type.system_column() {
+        if field_repo::list(c, table_id)?.iter().any(|f| f.dto.field_type.system_column() == Some(col)) {
+            return Err(AppError::Invalid("This table already has that automatic field".into()));
+        }
+    }
     let name = match name {
         Some(n) => validate::name(&n)?,
         None => match field_type.default_name() {
@@ -330,4 +336,60 @@ pub fn move_field(c: &Connection, field_id: &str, before_field_id: Option<&str>)
     let mut dto = moved.dto;
     dto.order = order;
     Ok(dto)
+}
+
+/// Deletes a field (not the primary one) and, for a two-way link, its mirror. Returns the ids removed.
+pub fn delete_field(c: &mut Connection, field_id: &str) -> AppResult<Vec<String>> {
+    let f = field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?;
+    if f.dto.is_primary {
+        return Err(AppError::Invalid("The primary field can't be deleted".into()));
+    }
+    let mut doomed = vec![f];
+    if let Some(mirror) = super::purge::mirror_of(&doomed[0]).and_then(|id| field_repo::get(c, &id).transpose()) {
+        doomed.push(mirror?);
+    }
+    let tx = c.transaction()?;
+    for f in &doomed {
+        let table = require_table(&tx, &f.dto.table_id)?;
+        super::purge::purge_field(&tx, f, &table.db_table_name)?;
+    }
+    tx.commit()?;
+    Ok(doomed.into_iter().map(|f| f.dto.id).collect())
+}
+
+/// A copy named "<name> copy" right after the original. A link is copied as a one-way link; a
+/// computed field keeps its options; with `with_data` the values come along.
+pub fn duplicate_field(c: &mut Connection, field_id: &str, with_data: bool) -> AppResult<FieldDto> {
+    let old = field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?;
+    if old.dto.field_type.system_column().is_some() {
+        return Err(AppError::Invalid("An automatic field can only appear once in a table".into()));
+    }
+    let table = require_table(c, &old.dto.table_id)?;
+    let fields = field_repo::list(c, &table.id)?;
+    let names = field_repo::names(c, &table.id)?;
+    let name = super::names::uniq_name(&format!("{} copy", old.dto.name), &names);
+    let options = match old.dto.options.clone() {
+        Some(FieldOptions::Link { foreign_table_id, relationship, title_field_id, .. }) => Some(FieldOptions::Link {
+            foreign_table_id,
+            relationship,
+            symmetric_field_id: None,
+            is_one_way: true,
+            title_field_id,
+        }),
+        o => o,
+    };
+    let tx = c.transaction()?;
+    let mut row = add_field(&tx, &table.id, &table.db_table_name, &name, old.dto.field_type, options, false)?;
+    if with_data {
+        if old.dto.field_type.is_plain() {
+            record_repo::copy_column(&tx, &table.db_table_name, &old.db_field_name, &row.db_field_name)?;
+        } else if old.dto.field_type == FieldType::Link {
+            crate::server::repos::link_repo::copy_field(&tx, &old.dto.id, &row.dto.id)?;
+        }
+    }
+    let next = fields.iter().find(|f| f.dto.order > old.dto.order).map(|f| f.dto.order);
+    row.dto.order = order::between(Some(old.dto.order), next);
+    field_repo::set_order(&tx, &row.dto.id, row.dto.order)?;
+    tx.commit()?;
+    Ok(row.dto)
 }

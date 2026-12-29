@@ -101,3 +101,10 @@
 .af-warn { padding: 10px 12px; border-radius: 8px; background: rgba(245,179,1,.12); border: 1px solid rgba(245,179,1,.4); font-size: 13px; }
 .tg-resize { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 4; }
 .tg-resize:hover { background: rgba(10,132,255,.5); }
+
+/* Row selection */
+.tg-select { display: none; width: 14px; height: 14px; accent-color: #0a84ff; cursor: pointer; vertical-align: middle; }
+.tg-row:hover .tg-select, .tg-checked .tg-select, .tg-header .tg-select { display: inline-block; }
+.tg-row:hover .tg-rownum, .tg-checked .tg-rownum { display: none; }
+.tg-checked { background: rgba(10,132,255,.12) !important; }
+.tb-option:disabled { opacity: .4; cursor: not-allowed; }

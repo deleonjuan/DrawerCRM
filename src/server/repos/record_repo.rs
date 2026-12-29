@@ -214,3 +214,54 @@ pub fn retype_column(c: &Connection, table: &str, column: &str, db_type: &'stati
         tmp = ident(&tmp)
     ))
 }
+
+pub fn delete_rows(c: &Connection, table: &str, ids: &[String]) -> rusqlite::Result<usize> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let marks = vec!["?"; ids.len()].join(",");
+    c.execute(&format!("DELETE FROM {} WHERE __id IN ({marks})", ident(table)), params_from_iter(ids))
+}
+
+pub fn count(c: &Connection, table: &str) -> rusqlite::Result<i64> {
+    c.query_row(&format!("SELECT COUNT(*) FROM {}", ident(table)), [], |r| r.get(0))
+}
+
+/// Not for system columns (they belong to the record table itself).
+pub fn drop_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<()> {
+    c.execute_batch(&format!("ALTER TABLE {} DROP COLUMN {}", ident(table), ident(column)))
+}
+
+pub fn drop_table(c: &Connection, table: &str) -> rusqlite::Result<()> {
+    c.execute_batch(&format!("DROP TABLE {}", ident(table)))
+}
+
+/// `UPDATE t SET to = from` for every row (a duplicated field's data).
+pub fn copy_column(c: &Connection, table: &str, from: &str, to: &str) -> rusqlite::Result<usize> {
+    c.execute(&format!("UPDATE {} SET {} = {}", ident(table), ident(to), ident(from)), [])
+}
+
+/// Copies one row's stored columns into a new row `new_id` of `dst` (the same table, or a copy of it).
+pub fn copy_row(
+    c: &Connection,
+    src: &str,
+    dst: &str,
+    src_cols: &[String],
+    dst_cols: &[String],
+    old_id: &str,
+    new_id: &str,
+) -> rusqlite::Result<usize> {
+    let to: String = dst_cols.iter().map(|d| format!(", {}", ident(d))).collect();
+    let from: String = src_cols.iter().map(|s| format!(", {}", ident(s))).collect();
+    c.execute(
+        &format!("INSERT INTO {} (__id{to}) SELECT ?1{from} FROM {} WHERE __id = ?2", ident(dst), ident(src)),
+        params![new_id, old_id],
+    )
+}
+
+/// Every record id, oldest first.
+pub fn all_ids(c: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(&format!("SELECT __id FROM {} ORDER BY __auto_number", ident(table)))?;
+    let rows = st.query_map([], |r| r.get(0))?.collect();
+    rows
+}

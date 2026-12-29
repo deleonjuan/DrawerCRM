@@ -136,3 +136,27 @@ pub fn set_column_width(c: &Connection, view_id: &str, field_id: &str, width: u3
     view_repo::save(c, &view)?;
     Ok(view)
 }
+
+/// A field is going away: drop its filter conditions (and groups left empty), sorts and column settings.
+pub fn remove_field_refs(c: &Connection, table_id: &str, field_id: &str) -> AppResult<()> {
+    fn prune(g: &mut FilterGroup, field_id: &str) {
+        g.items.retain(|i| !matches!(i, FilterItem::Condition(c) if c.field_id == field_id));
+        for i in &mut g.items {
+            if let FilterItem::Group(inner) = i {
+                prune(inner, field_id);
+            }
+        }
+        g.items.retain(|i| !matches!(i, FilterItem::Group(g) if g.items.is_empty()));
+    }
+    let mut view = default_view(c, table_id)?;
+    if let Some(g) = &mut view.filter {
+        prune(g, field_id);
+        if g.items.is_empty() {
+            view.filter = None;
+        }
+    }
+    view.sort.retain(|s| s.field_id != field_id);
+    view.column_meta.remove(field_id);
+    view_repo::save(c, &view)?;
+    Ok(())
+}

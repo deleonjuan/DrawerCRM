@@ -52,3 +52,13 @@ pub fn list_in_base(c: &Connection, base_id: &str) -> rusqlite::Result<Vec<(Stri
     let rows = st.query_map([base_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
     rows
 }
+
+pub fn delete(c: &Connection, id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM table_meta WHERE id = ?1", [id])
+}
+
+pub fn names_in_base(c: &Connection, base_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT name FROM table_meta WHERE base_id = ?1")?;
+    let rows = st.query_map([base_id], |r| r.get(0))?.collect();
+    rows
+}

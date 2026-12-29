@@ -1,8 +1,10 @@
 pub mod button;
 pub mod button_group;
+pub mod confirm_dialog;
 pub mod dialog;
 pub mod dropdown;
 pub mod icon_button;
+pub mod item_menu;
 pub mod inline_edit;
 pub mod page_container;
 pub mod popover;

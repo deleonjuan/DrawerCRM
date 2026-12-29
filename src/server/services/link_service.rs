@@ -26,13 +26,13 @@ pub fn target(c: &Connection, f: &FieldRow) -> AppResult<Target> {
         return Err(AppError::Invalid("Not a link field".into()));
     };
     let table = require_table(c, foreign_table_id)?;
-    let title_col = field_repo::list(c, foreign_table_id)?
-        .into_iter()
-        .find(|p| match title_field_id {
-            Some(id) => p.dto.id == *id,
-            None => p.dto.is_primary,
-        })
-        .map(|p| p.db_field_name)
+    // The chosen label field, or the primary one (also when the chosen one has been deleted).
+    let foreign_fields = field_repo::list(c, foreign_table_id)?;
+    let title_col = foreign_fields
+        .iter()
+        .find(|p| title_field_id.as_ref().is_some_and(|id| p.dto.id == *id))
+        .or_else(|| foreign_fields.iter().find(|p| p.dto.is_primary))
+        .map(|p| p.db_field_name.clone())
         .ok_or(AppError::NotFound("field"))?;
     Ok(Target { relationship: *relationship, symmetric: symmetric_field_id.clone(), table, title_col })
 }
@@ -128,4 +128,20 @@ pub fn candidates(c: &Connection, field_id: &str, search: &str, offset: u32, lim
         .into_iter()
         .map(|(id, title)| LinkRef { id, title })
         .collect())
+}
+
+/// A duplicated record keeps the links of `old` (unless the field lets a record be linked from only
+/// one place, where a copy would take them from the original).
+pub fn copy_links(c: &Connection, field: &FieldRow, old: &str, new: &str) -> AppResult<()> {
+    let Some(FieldOptions::Link { relationship, symmetric_field_id, .. }) = &field.dto.options else { return Ok(()) };
+    if relationship.exclusive_targets() {
+        return Ok(());
+    }
+    for (_, to) in link_repo::edges_for(c, &field.dto.id, &[old.to_string()])? {
+        link_repo::append(c, &field.dto.id, new, &to)?;
+        if let Some(s) = symmetric_field_id {
+            link_repo::append(c, s, &to, new)?;
+        }
+    }
+    Ok(())
 }

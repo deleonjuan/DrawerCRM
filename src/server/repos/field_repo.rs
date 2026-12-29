@@ -115,3 +115,30 @@ pub fn update_def(c: &Connection, id: &str, name: &str, t: FieldType, options: O
 pub fn set_order(c: &Connection, id: &str, order: f64) -> rusqlite::Result<usize> {
     c.execute(r#"UPDATE field SET "order" = ?1 WHERE id = ?2"#, params![order, id])
 }
+
+pub fn delete(c: &Connection, id: &str) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM field WHERE id = ?1", [id])
+}
+
+pub fn names(c: &Connection, table_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT name FROM field WHERE table_id = ?1")?;
+    let rows = st.query_map([table_id], |r| r.get(0))?.collect();
+    rows
+}
+
+/// Link fields of other tables that point at `table_id`.
+pub fn links_to(c: &Connection, table_id: &str) -> rusqlite::Result<Vec<FieldRow>> {
+    let mut st = c.prepare(&format!(
+        "SELECT {COLS} FROM field WHERE type = 'link' AND table_id != ?1 AND json_extract(options, '$.foreign_table_id') = ?1"
+    ))?;
+    let rows = st.query_map([table_id], from_row)?.collect();
+    rows
+}
+
+/// How many other fields mention `field_id` in their options (lookups, rollups, link labels…).
+pub fn count_mentions(c: &Connection, field_id: &str, except: &[&str]) -> rusqlite::Result<usize> {
+    let like = format!("%\"{field_id}\"%");
+    let mut st = c.prepare("SELECT id FROM field WHERE options LIKE ?1")?;
+    let ids: Vec<String> = st.query_map([like], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok(ids.iter().filter(|i| i.as_str() != field_id && !except.contains(&i.as_str())).count())
+}

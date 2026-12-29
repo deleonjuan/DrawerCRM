@@ -44,6 +44,10 @@ fn SpaceView(space_id: String) -> Element {
                         spaces: spaces.read().clone().and_then(Result::ok).unwrap_or_default(),
                         current: space_id.clone(),
                         on_create: move |_| creating_space.set(true),
+                        on_deleted: move |_| {
+                            spaces.restart();
+                            nav.push(Route::Spaces {});
+                        },
                     }
                 },
                 actions: rsx! {
@@ -71,7 +75,7 @@ fn SpaceView(space_id: String) -> Element {
                         p { class: "form-error", role: "alert", "{e}" }
                     }
                     match &*bases.read() {
-                        Some(Ok(items)) => rsx! { BasesList { items: items.clone() } },
+                        Some(Ok(items)) => rsx! { BasesList { items: items.clone(), on_deleted: move |_| bases.restart() } },
                         Some(Err(e)) => rsx! { p { class: "form-error", role: "alert", "Couldn't load bases: {e}" } },
                         None => rsx! {},
                     }

@@ -4,7 +4,7 @@ use dioxus::router::Navigator;
 
 use crate::models::{NodeDto, NodeKind};
 use crate::modules::sidebar::queries::{create_folder, get_node_tree, move_node, rename_folder};
-use crate::modules::tables::queries::{create_table, rename_table};
+use crate::modules::tables::queries::{create_table, duplicate_table, rename_table};
 use crate::routes::Route;
 
 /// The node being dragged in the sidebar.
@@ -98,6 +98,18 @@ impl NodeTree {
                 None
             }
         }
+    }
+
+    /// Fetch the tree again (after a delete).
+    pub fn reload(mut self) {
+        self.tree.restart();
+    }
+
+    /// A copy of the table (with its rows) right after it.
+    pub fn duplicate_table(self, table_id: String) {
+        self.spawn(async move {
+            self.done(duplicate_table(table_id, true).await);
+        });
     }
 
     pub fn clear_error(mut self) {

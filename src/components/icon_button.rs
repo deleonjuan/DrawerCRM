@@ -9,12 +9,14 @@ pub fn IconButton(
     onclick: EventHandler<MouseEvent>,
     #[props(default)] active: bool,
     #[props(default)] badge: Option<usize>,
+    #[props(default)] disabled: bool,
 ) -> Element {
     let badge = badge.filter(|n| *n > 0);
     rsx! {
         button {
             class: if active { "icon-btn active" } else { "icon-btn" },
             r#type: "button",
+            disabled,
             title: "{label}",
             aria_label: "{label}",
             onclick: move |e| onclick.call(e),
