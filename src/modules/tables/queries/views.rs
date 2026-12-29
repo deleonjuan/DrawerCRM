@@ -22,3 +22,8 @@ pub async fn set_view_sort(view_id: String, sort: Vec<SortItem>) -> Result<ViewD
 pub async fn set_fields_hidden(view_id: String, field_ids: Vec<String>, hidden: bool) -> Result<ViewDto, ServerFnError> {
     crate::server::db::run(move |c| crate::server::services::view_service::set_hidden(c, &view_id, &field_ids, hidden)).await
 }
+
+#[put("/api/view/{view_id}/column/{field_id}/width")]
+pub async fn set_column_width(view_id: String, field_id: String, width: u32) -> Result<ViewDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::set_column_width(c, &view_id, &field_id, width)).await
+}

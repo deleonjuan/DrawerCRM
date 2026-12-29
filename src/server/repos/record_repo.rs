@@ -103,7 +103,7 @@ pub fn update_cell(c: &Connection, table: &str, record_id: &str, column: &str, v
 
 /// SQLite value -> cell, by the field's type (see `FieldType::db_field_type`). Checkbox stores
 /// 1 or NULL; a multi select stores a JSON array of choice ids.
-fn cell_from_sql(t: FieldType, v: Value) -> CellValue {
+pub fn cell_from_sql(t: FieldType, v: Value) -> CellValue {
     match (t, v) {
         (_, Value::Null) => CellValue::Null,
         (FieldType::Checkbox, Value::Integer(i)) => CellValue::Bool(i != 0),
@@ -182,4 +182,35 @@ fn raw_cell(v: Value) -> CellValue {
         Value::Text(s) => CellValue::Text(s),
         _ => CellValue::Null,
     }
+}
+
+/// `(record id, raw value)` of one column for every record.
+pub fn all_values(c: &Connection, table: &str, column: &str) -> rusqlite::Result<Vec<(String, Value)>> {
+    let sql = format!("SELECT __id, {} FROM {} ORDER BY __auto_number", ident(column), ident(table));
+    let mut st = c.prepare(&sql)?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+    rows
+}
+
+/// Writes a column without touching `__last_modified_time` (a schema change isn't a record edit).
+pub fn write_values(c: &Connection, table: &str, column: &str, rows: &[(String, Value)]) -> rusqlite::Result<()> {
+    let mut st = c.prepare(&format!("UPDATE {} SET {} = ?1 WHERE __id = ?2", ident(table), ident(column)))?;
+    for (id, v) in rows {
+        st.execute(params![v, id])?;
+    }
+    Ok(())
+}
+
+/// Replaces a column by a new one of another type under the same name: the old name keeps working
+/// for the field row. `db_type` comes from `FieldType::db_field_type`.
+pub fn retype_column(c: &Connection, table: &str, column: &str, db_type: &'static str, rows: &[(String, Value)]) -> rusqlite::Result<()> {
+    let tmp = format!("{column}_new");
+    add_column(c, table, &tmp, db_type)?;
+    write_values(c, table, &tmp, rows)?;
+    c.execute_batch(&format!(
+        "ALTER TABLE {t} DROP COLUMN {old}; ALTER TABLE {t} RENAME COLUMN {tmp} TO {old}",
+        t = ident(table),
+        old = ident(column),
+        tmp = ident(&tmp)
+    ))
 }

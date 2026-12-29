@@ -335,6 +335,9 @@ pub struct SortItem {
 pub struct ColumnMeta {
     #[serde(default)]
     pub hidden: bool,
+    /// Column width in px; the default when None.
+    #[serde(default)]
+    pub width: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

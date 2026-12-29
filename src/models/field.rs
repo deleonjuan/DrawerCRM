@@ -98,6 +98,11 @@ impl FieldType {
         !matches!(self, FieldType::Link | FieldType::Lookup | FieldType::Rollup)
     }
 
+    /// Has a column of its own and so can change type (not a link, computed or auto field).
+    pub fn is_plain(self) -> bool {
+        self.has_column() && self.system_column().is_none()
+    }
+
     /// Lookup and rollup: read-only, calculated from linked records.
     pub fn is_computed(self) -> bool {
         matches!(self, FieldType::Lookup | FieldType::Rollup)
@@ -362,3 +367,15 @@ impl FieldDto {
         }
     }
 }
+
+/// What changing a field's type or options would do to its values (shown before applying).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FieldChangePreview {
+    /// Values that can't be converted and would be emptied.
+    pub will_lose: usize,
+    /// A few of those values, as text.
+    pub sample: Vec<String>,
+}
+
+pub const MIN_COLUMN_PX: u32 = 60;
+pub const MAX_COLUMN_PX: u32 = 800;

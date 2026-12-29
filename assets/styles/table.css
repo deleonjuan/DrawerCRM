@@ -85,3 +85,19 @@
 /* Lookup / rollup: read-only */
 .grid-readonly { color: rgba(255,255,255,.85); cursor: default; }
 .tg-warn { color: #f5b301; font-size: 12px; cursor: help; }
+
+/* Header: menu button, resize handle, drag target */
+.tg th.tg-col { position: sticky; }
+.tg-col-menu { display: inline-flex; width: 20px; height: 20px; padding: 2px; flex: none; background: none; border: 0; border-radius: 4px; color: rgba(255,255,255,.55); cursor: pointer; opacity: 0; }
+.tg-col:hover .tg-col-menu, .tg-col-menu:focus-visible { opacity: 1; }
+.tg-col-menu:hover { color: #fff; background: rgba(255,255,255,.1); }
+/* The open menu's header sits above its neighbours so the click-away layer covers them too. */
+.tg th.tg-col-open { z-index: 20; }
+.tg-col-open .tg-col-menu { opacity: 1; }
+.popover-panel.tg-col-popover { left: auto; right: 0; min-width: 180px; width: max-content; }
+.tg-col-popover .tb-option { white-space: nowrap; }
+.tg-col-inner .popover-anchor { margin-left: auto; }
+.tg-drop-target { box-shadow: inset 3px 0 0 #0a84ff; }
+.af-warn { padding: 10px 12px; border-radius: 8px; background: rgba(245,179,1,.12); border: 1px solid rgba(245,179,1,.4); font-size: 13px; }
+.tg-resize { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 4; }
+.tg-resize:hover { background: rgba(10,132,255,.5); }

@@ -1,23 +1,51 @@
 use dioxus::prelude::*;
 
 use crate::components::button::{Button, ButtonVariant};
-use crate::models::{Choice, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
+use crate::models::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
 use crate::modules::layout::use_drawer;
 use crate::modules::tables::helpers::{field_type_glyph, field_type_label};
-use crate::modules::tables::queries::{create_field, get_table, list_base_tables};
+use crate::modules::tables::queries::{create_field, get_table, list_base_tables, preview_field_change, update_field};
 
-/// Body of the "Add field" drawer: name, type and that type's options. Save creates the column.
+/// Body of the field drawer: name, type and that type's options. Save creates the column, or with
+/// `edit` changes that field (`on_created` gets the saved field either way). Changing the type
+/// first asks how many values can't be converted.
 #[component]
-pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on_created: Callback<FieldDto>) -> Element {
+pub fn AddFieldForm(
+    table_id: String,
+    base_id: String,
+    fields: Vec<FieldDto>,
+    on_created: Callback<FieldDto>,
+    #[props(default)] edit: Option<FieldDto>,
+) -> Element {
     let drawer = use_drawer();
-    let mut name = use_signal(String::new);
-    let mut ft = use_signal(|| FieldType::SingleLineText);
-    let mut precision = use_signal(|| 0u8);
-    let mut percent = use_signal(|| false);
-    let mut symbol = use_signal(|| "$".to_string());
-    let mut include_time = use_signal(|| false);
-    let mut max = use_signal(|| 5u8);
-    let mut choices = use_signal(Vec::<String>::new);
+    let o = edit.as_ref().and_then(|f| f.options.clone());
+    // Links, computed and auto fields can only be renamed.
+    let locked = edit.as_ref().is_some_and(|f| !f.field_type.is_plain());
+    let is_primary = edit.as_ref().is_some_and(|f| f.is_primary);
+    let mut name = use_signal(|| edit.as_ref().map(|f| f.name.clone()).unwrap_or_default());
+    let mut ft = use_signal(|| edit.as_ref().map_or(FieldType::SingleLineText, |f| f.field_type));
+    let mut precision = use_signal(|| match &o {
+        Some(FieldOptions::Number { precision, .. } | FieldOptions::Currency { precision, .. }) => *precision,
+        _ => 0u8,
+    });
+    let mut percent = use_signal(|| matches!(&o, Some(FieldOptions::Number { percent: true, .. })));
+    let mut symbol = use_signal(|| match &o {
+        Some(FieldOptions::Currency { symbol, .. }) => symbol.clone(),
+        _ => "$".to_string(),
+    });
+    let mut include_time = use_signal(|| matches!(&o, Some(FieldOptions::Date { include_time: true })));
+    let mut max = use_signal(|| match &o {
+        Some(FieldOptions::Rating { max }) => *max,
+        _ => 5u8,
+    });
+    let mut choices = use_signal(|| match &o {
+        Some(FieldOptions::Select { choices }) => choices.clone(),
+        _ => Vec::<Choice>::new(),
+    });
+    let mut pending = use_signal(|| None::<FieldChangePreview>);
+    let original_type = edit.as_ref().map(|f| f.field_type);
+    let editing = edit.is_some();
+    let edit_for_save = edit.clone();
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
     let mut foreign = use_signal(String::new);
@@ -75,19 +103,15 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
         }
     });
 
-    let save = move |_| {
+    let save = use_callback(move |confirmed: bool| {
         let t = ft();
-        let options = match t {
+        let options = if locked { None } else { match t {
             FieldType::Number => Some(FieldOptions::Number { precision: precision(), percent: percent() }),
             FieldType::Currency => Some(FieldOptions::Currency { symbol: symbol(), precision: precision() }),
             FieldType::Date => Some(FieldOptions::Date { include_time: include_time() }),
             FieldType::Rating => Some(FieldOptions::Rating { max: max() }),
             FieldType::SingleSelect | FieldType::MultipleSelect => Some(FieldOptions::Select {
-                choices: choices()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, name)| Choice { id: String::new(), name, color: CHOICE_COLORS[i % CHOICE_COLORS.len()].into() })
-                    .collect(),
+                choices: choices(),
             }),
             FieldType::Lookup | FieldType::Rollup => {
                 let (Some(link), Some(lookup_field_id)) = (chosen_link(), chosen_target()) else {
@@ -114,46 +138,78 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
                 })
             }
             _ => None,
-        };
+        } };
         let n = name().trim().to_string();
+        let name_opt = (!n.is_empty()).then_some(n);
         let table_id = table_id.clone();
         busy.set(true);
-        spawn(async move {
-            match create_field(table_id, (!n.is_empty()).then_some(n), t, options).await {
-                Ok(f) => {
-                    on_created.call(f);
-                    drawer.close();
-                }
-                Err(e) => {
-                    error.set(Some(e.to_string()));
-                    busy.set(false);
-                }
+        error.set(None);
+        let mut finish = move |r: Result<FieldDto, ServerFnError>| match r {
+            Ok(f) => {
+                on_created.call(f);
+                drawer.close();
             }
-        });
-    };
+            Err(e) => {
+                error.set(Some(e.to_string()));
+                busy.set(false);
+            }
+        };
+        if let Some(orig) = edit_for_save.clone() {
+            let id = orig.id.clone();
+            let new_type = (t != orig.field_type).then_some(t);
+            spawn(async move {
+                if locked {
+                    return finish(update_field(id, name_opt, None, None).await);
+                }
+                if !confirmed {
+                    match preview_field_change(id.clone(), new_type, options.clone()).await {
+                        Ok(p) if p.will_lose > 0 => {
+                            pending.set(Some(p));
+                            busy.set(false);
+                            return;
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            error.set(Some(e.to_string()));
+                            busy.set(false);
+                            return;
+                        }
+                    }
+                }
+                finish(update_field(id, name_opt, new_type, options).await)
+            });
+            return;
+        }
+        spawn(async move { finish(create_field(table_id, name_opt, t, options).await) });
+    });
 
     rsx! {
         div { class: "af",
             label { class: "af-label", "Name" }
             input {
                 class: "tb-input",
-                placeholder: "Field name (optional)",
+                placeholder: if editing { "Field name" } else { "Field name (optional)" },
                 value: "{name}",
                 oninput: move |e| name.set(e.value()),
             }
 
+            if locked {
+                p { class: "af-hint", "The type and options of this field can't be changed. Delete it and add a new one to change them." }
+            }
+            if !locked {
             label { class: "af-label", "Type" }
             select {
                 class: "tb-select",
                 aria_label: "Type",
                 onchange: move |e| {
                     if let Some(t) = FieldType::parse(&e.value()) {
+                        pending.set(None);
                         ft.set(t);
                         precision.set(if matches!(t, FieldType::Currency | FieldType::Rollup) { 2 } else { 0 });
                         target.set(String::new());
                     }
                 },
-                for t in FieldType::ALL {
+                for t in FieldType::ALL.into_iter().filter(|t| !editing || (t.is_plain() && !(is_primary && *t == FieldType::MultipleSelect))) {
                     option {
                         key: "{t.as_str()}",
                         value: t.as_str(),
@@ -299,14 +355,17 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
             }
             if ft().is_select() {
                 label { class: "af-label", "Choices" }
+                if editing && original_type.is_some_and(|t| !t.is_select()) && choices().is_empty() {
+                    p { class: "af-hint", "Leave empty to create the choices from the values already in this column." }
+                }
                 for (i, c) in choices().into_iter().enumerate() {
                     div { key: "{i}", class: "tb-condition",
-                        span { class: "tg-chip tg-chip-{CHOICE_COLORS[i % CHOICE_COLORS.len()]}", "●" }
+                        span { class: "tg-chip tg-chip-{c.color}", "●" }
                         input {
                             class: "tb-input tb-grow",
                             placeholder: "Choice name",
-                            value: "{c}",
-                            oninput: move |e| choices.write()[i] = e.value(),
+                            value: "{c.name}",
+                            oninput: move |e| choices.write()[i].name = e.value(),
                         }
                         button {
                             class: "tb-icon-btn",
@@ -320,17 +379,34 @@ pub fn AddFieldForm(table_id: String, base_id: String, fields: Vec<FieldDto>, on
                 }
                 Button {
                     variant: ButtonVariant::Outline,
-                    onclick: move |_| choices.write().push(String::new()),
+                    onclick: move |_| {
+                        let color = CHOICE_COLORS[choices.read().len() % CHOICE_COLORS.len()].to_string();
+                        choices.write().push(Choice { id: String::new(), name: String::new(), color });
+                    },
                     "Add choice"
                 }
             }
 
+            }
+            if let Some(p) = pending() {
+                div { class: "af-warn", role: "alert",
+                    "{p.will_lose} value(s) can't be converted and will be emptied"
+                    if !p.sample.is_empty() {
+                        " (for example: {p.sample.join(\", \")})"
+                    }
+                    "."
+                    div { class: "af-actions",
+                        Button { variant: ButtonVariant::Ghost, onclick: move |_| pending.set(None), "Back" }
+                        Button { onclick: move |_| save.call(true), "Convert anyway" }
+                    }
+                }
+            }
             if let Some(e) = error() {
                 p { class: "af-error", role: "alert", "{e}" }
             }
             div { class: "af-actions",
                 Button { variant: ButtonVariant::Ghost, onclick: move |_| drawer.close(), "Cancel" }
-                Button { disabled: busy(), onclick: save, "Save" }
+                Button { disabled: busy() || pending().is_some(), onclick: move |_| save.call(false), "Save" }
             }
         }
     }

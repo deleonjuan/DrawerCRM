@@ -101,3 +101,17 @@ pub fn set_options(c: &Connection, id: &str, options: &FieldOptions) -> rusqlite
     let json = serde_json::to_string(options).expect("options serialize");
     c.execute("UPDATE field SET options = ?1 WHERE id = ?2", params![json, id])
 }
+
+/// Name, type and options together (a type change also updates the derived type columns).
+pub fn update_def(c: &Connection, id: &str, name: &str, t: FieldType, options: Option<&FieldOptions>) -> rusqlite::Result<usize> {
+    let json = options.map(|o| serde_json::to_string(o).expect("options serialize"));
+    c.execute(
+        "UPDATE field SET name = ?1, type = ?2, cell_value_type = ?3, db_field_type = ?4, options = ?5,
+                last_modified_time = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?6",
+        params![name, t.as_str(), t.cell_value_type(), t.db_field_type(), json, id],
+    )
+}
+
+pub fn set_order(c: &Connection, id: &str, order: f64) -> rusqlite::Result<usize> {
+    c.execute(r#"UPDATE field SET "order" = ?1 WHERE id = ?2"#, params![order, id])
+}

@@ -1,6 +1,6 @@
 use crate::models::FieldType;
 
-use crate::modules::tables::constants::{ADD_COL_PX, FIELD_COL_PX, INDEX_COL_PX};
+use crate::modules::tables::constants::{ADD_COL_PX, INDEX_COL_PX};
 
 /// Glyph shown before a column's name, like Teable's type icons. One arm per field type.
 pub fn field_type_glyph(field_type: FieldType) -> &'static str {
@@ -49,16 +49,16 @@ pub fn field_type_label(field_type: FieldType) -> &'static str {
     }
 }
 
-/// Total grid width for `fields` columns: index + fields + the add-column column.
-pub fn grid_width_px(fields: usize) -> u32 {
-    INDEX_COL_PX + FIELD_COL_PX * fields as u32 + ADD_COL_PX
+/// Total grid width for columns of these widths: index + fields + the add-column column.
+pub fn grid_width_px(widths: &[u32]) -> u32 {
+    INDEX_COL_PX + widths.iter().sum::<u32>() + ADD_COL_PX
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn grid_width() {
-        assert_eq!(super::grid_width_px(0), 64 + 96);
-        assert_eq!(super::grid_width_px(3), 64 + 540 + 96);
+        assert_eq!(super::grid_width_px(&[]), 64 + 96);
+        assert_eq!(super::grid_width_px(&[180, 180, 240]), 64 + 600 + 96);
     }
 }

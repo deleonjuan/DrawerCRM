@@ -5,7 +5,7 @@ use crate::models::{CellValue, FieldDto, FilterGroup, RecordDto, SortItem, Table
 use crate::modules::tables::constants::PAGE_SIZE;
 use crate::utils::save_queue::{use_save_queue, SaveQueue};
 use crate::modules::tables::queries::{
-    get_table, get_view, list_records, set_fields_hidden, set_view_filter, set_view_sort,
+    get_table, get_view, list_records, set_column_width, set_fields_hidden, set_view_filter, set_view_sort,
 };
 
 #[derive(Clone, PartialEq)]
@@ -36,6 +36,8 @@ pub struct TableState {
     /// Filter and sort replace the whole setting, so they're saved in order, newest wins.
     filter_saves: SaveQueue<Option<FilterGroup>>,
     sort_saves: SaveQueue<Vec<SortItem>>,
+    /// Last column resized wins (resizes are one at a time, at mouse-up).
+    width_saves: SaveQueue<(String, u32)>,
     /// The table page's scope: background work runs here, so it isn't cancelled when the
     /// component that started it (a row, a menu item) unmounts.
     owner: ScopeId,
@@ -67,8 +69,9 @@ pub fn use_table(table_id: String) -> TableState {
     let reload_seq = use_signal(|| 0);
     let filter_saves = use_save_queue();
     let sort_saves = use_save_queue();
+    let width_saves = use_save_queue();
     let owner = current_scope_id();
-    use_context_provider(|| TableState { data, error, search, reload_seq, filter_saves, sort_saves, owner })
+    use_context_provider(|| TableState { data, error, search, reload_seq, filter_saves, sort_saves, width_saves, owner })
 }
 
 pub fn use_table_state() -> TableState {
@@ -181,12 +184,43 @@ impl TableState {
         }
     }
 
+    /// Swaps in the saved field; keeps the columns in `order` (a move changes it).
     pub fn replace_field(mut self, field: FieldDto) {
         if let Some(d) = self.data.write().as_mut() {
             if let Some(f) = d.table.fields.iter_mut().find(|f| f.id == field.id) {
                 *f = field;
             }
+            d.table.fields.sort_by(|a, b| a.order.total_cmp(&b.order));
         }
+    }
+
+    /// Fetch the rows again (a field's type changed, so its values did).
+    pub fn reload(self) {
+        self.spawn(async move { self.reload_records().await });
+    }
+
+    /// Width while dragging; nothing is saved until `save_width`.
+    pub fn set_width_local(mut self, field_id: &str, width: u32) {
+        if let Some(d) = self.data.write().as_mut() {
+            d.view.column_meta.entry(field_id.to_string()).or_default().width = Some(width);
+        }
+    }
+
+    pub fn save_width(self, field_id: String, width: u32) {
+        let Some(view_id) = self.view_id() else { return };
+        self.width_saves.save((field_id, width), move |(f, w)| {
+            let view_id = view_id.clone();
+            async move { self.apply_view(set_column_width(view_id, f, w).await, false).await }
+        });
+    }
+
+    /// Current width of a column.
+    pub fn width_of(&self, field_id: &str) -> u32 {
+        self.data
+            .peek()
+            .as_ref()
+            .and_then(|d| d.view.column_meta.get(field_id).and_then(|m| m.width))
+            .unwrap_or(crate::modules::tables::constants::FIELD_COL_PX)
     }
 
     pub fn push_record(mut self, record: RecordDto) {

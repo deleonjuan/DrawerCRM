@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use super::require_table;
-use crate::models::{FilterGroup, FilterItem, FilterOperator, SortItem, ViewDto};
+use crate::models::{FieldDto, FilterGroup, FilterItem, FilterOperator, SortItem, ViewDto, MAX_COLUMN_PX, MIN_COLUMN_PX};
 use crate::server::constants::{MAX_FILTER_CONDITIONS, MAX_FILTER_DEPTH, MAX_SORTS, MAX_TEXT_CHARS};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::view_repo;
@@ -98,6 +98,41 @@ pub fn set_hidden(c: &Connection, view_id: &str, field_ids: &[String], hidden: b
         }
         view.column_meta.entry(id.clone()).or_default().hidden = hidden;
     }
+    view_repo::save(c, &view)?;
+    Ok(view)
+}
+
+/// After a field changed: drop its filter conditions that no longer make sense (all of them when its
+/// type changed, else only operators the type doesn't have) and any group left empty.
+pub fn prune_field(c: &Connection, f: &FieldDto, type_changed: bool) -> AppResult<()> {
+    fn prune(g: &mut FilterGroup, f: &FieldDto, all: bool) {
+        g.items.retain(|i| match i {
+            FilterItem::Condition(c) => c.field_id != f.id || (!all && FilterOperator::for_type(f.field_type).contains(&c.operator)),
+            FilterItem::Group(_) => true,
+        });
+        for i in &mut g.items {
+            if let FilterItem::Group(inner) = i {
+                prune(inner, f, all);
+            }
+        }
+        g.items.retain(|i| !matches!(i, FilterItem::Group(g) if g.items.is_empty()));
+    }
+    let mut view = default_view(c, &f.table_id)?;
+    if let Some(g) = &mut view.filter {
+        prune(g, f, type_changed);
+        if g.items.is_empty() {
+            view.filter = None;
+        }
+    }
+    view_repo::save(c, &view)?;
+    Ok(())
+}
+
+/// Column width in px, clamped.
+pub fn set_column_width(c: &Connection, view_id: &str, field_id: &str, width: u32) -> AppResult<ViewDto> {
+    let (mut view, fields) = require_view(c, view_id)?;
+    field(&fields, field_id)?;
+    view.column_meta.entry(field_id.to_string()).or_default().width = Some(width.clamp(MIN_COLUMN_PX, MAX_COLUMN_PX));
     view_repo::save(c, &view)?;
     Ok(view)
 }

@@ -103,7 +103,7 @@ pub fn update_cell(
 }
 
 /// The value as stored plus its SQLite form. Empty values are NULL; a type mismatch is rejected.
-fn normalize(f: &FieldDto, value: CellValue) -> AppResult<(CellValue, Value)> {
+pub(super) fn normalize(f: &FieldDto, value: CellValue) -> AppResult<(CellValue, Value)> {
     use FieldType::*;
     let text = |s: String| if s.is_empty() { (CellValue::Null, Value::Null) } else { (CellValue::Text(s.clone()), Value::Text(s)) };
     Ok(match (f.field_type, value) {

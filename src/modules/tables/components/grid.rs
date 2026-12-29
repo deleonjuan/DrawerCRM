@@ -7,6 +7,7 @@ use super::column_header::ColumnHeader;
 use crate::components::ui::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableWrapper};
 use crate::models::CellValue;
 use crate::modules::tables::constants::{ADD_COL_PX, FIELD_COL_PX, INDEX_COL_PX};
+use super::column_header::provide_header_drag;
 use crate::modules::tables::helpers::grid_width_px;
 use crate::modules::tables::hooks::use_table_state;
 
@@ -16,20 +17,23 @@ use crate::modules::tables::hooks::use_table_state;
 #[component]
 pub fn Grid() -> Element {
     let state = use_table_state();
+    provide_header_drag();
     let Some(data) = (state.data)() else {
         return rsx! { p { class: "grid-loading", "Loading…" } };
     };
     let table_id = data.table.id.clone();
     let fields = data.visible_fields();
-    let width = grid_width_px(fields.len());
+    let widths: Vec<u32> =
+        fields.iter().map(|f| data.view.column_meta.get(&f.id).and_then(|m| m.width).unwrap_or(FIELD_COL_PX)).collect();
+    let width = grid_width_px(&widths);
 
     rsx! {
         TableWrapper { class: "tg-scroll",
             Table { class: "tg", style: "width: {width}px",
                 colgroup {
                     col { style: "width: {INDEX_COL_PX}px" }
-                    for field in fields.iter() {
-                        col { key: "{field.id}", style: "width: {FIELD_COL_PX}px" }
+                    for (field, w) in fields.iter().zip(widths.iter()) {
+                        col { key: "{field.id}", style: "width: {w}px" }
                     }
                     col { style: "width: {ADD_COL_PX}px" }
                 }

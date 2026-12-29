@@ -1,7 +1,8 @@
+use rusqlite::types::Value;
 use rusqlite::Connection;
 
 use super::{order, require_table};
-use crate::models::{FieldDto, FieldOptions, FieldType, MAX_PRECISION, MAX_RATING};
+use crate::models::{CellValue, Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
 use crate::server::repos::table_repo;
 use crate::server::constants::{CHOICE_ID_PREFIX, DEFAULT_FIELD_PREFIX, MAX_CHOICES, MAX_NAME_CHARS};
 use crate::server::ids::new_id;
@@ -28,7 +29,7 @@ pub(super) fn add_field(
 }
 
 /// Checks `options` fit the type (defaults when none), assigns ids to new choices.
-fn clean_options(field_type: FieldType, options: Option<FieldOptions>) -> AppResult<Option<FieldOptions>> {
+pub(super) fn clean_options(field_type: FieldType, options: Option<FieldOptions>) -> AppResult<Option<FieldOptions>> {
     let bad = || AppError::Invalid("Those options don't fit this field type".into());
     let Some(options) = options.or_else(|| FieldOptions::default_for(field_type)) else { return Ok(None) };
     let precision_ok = |p: u8| {
@@ -206,4 +207,127 @@ fn create_computed_field(
     let row = add_field(&tx, table_id, db_table_name, &name, field_type, Some(options), false)?;
     tx.commit()?;
     Ok(row.dto)
+}
+
+/// Types whose values live in a column of their own and can be converted (not links, computed or auto fields).
+fn plain(t: FieldType) -> bool {
+    t.has_column() && t.system_column().is_none()
+}
+
+/// A change worked out but not yet applied: the new definition and every value as it would be stored.
+struct Change {
+    old: FieldRow,
+    new: FieldDto,
+    table: crate::server::repos::table_repo::TableRow,
+    /// None when the stored values stay as they are.
+    rows: Option<Vec<(String, Value)>>,
+    /// Old values (as text) that become empty.
+    lost: Vec<String>,
+}
+
+fn plan(c: &Connection, field_id: &str, name: Option<&str>, new_type: Option<FieldType>, options: Option<FieldOptions>) -> AppResult<Change> {
+    use super::convert::{convert, display};
+    let old = field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?;
+    let table = require_table(c, &old.dto.table_id)?;
+    let (old_type, new_type) = (old.dto.field_type, new_type.unwrap_or(old.dto.field_type));
+    let type_changed = new_type != old_type;
+    if (type_changed || options.is_some()) && !(plain(old_type) && plain(new_type)) {
+        return Err(AppError::Invalid("This field's type and options can't be changed; delete it and add a new one".into()));
+    }
+    if old.dto.is_primary && (type_changed && new_type == FieldType::MultipleSelect) {
+        return Err(AppError::Invalid("The primary field can't be a multiple select".into()));
+    }
+    let mut new = FieldDto { name: name.map_or_else(|| old.dto.name.clone(), String::from), field_type: new_type, ..old.dto.clone() };
+    let given = options.or_else(|| (!type_changed).then(|| old.dto.options.clone()).flatten());
+    new.options = clean_options(new_type, given)?;
+    let selects = matches!(new_type, FieldType::SingleSelect | FieldType::MultipleSelect | FieldType::Rating);
+    if !type_changed && !(selects && new.options != old.dto.options) {
+        return Ok(Change { old, new, table, rows: None, lost: vec![] });
+    }
+
+    let raw = record_repo::all_values(c, &table.db_table_name, &old.db_field_name)?;
+    let cells: Vec<(String, CellValue)> = raw.into_iter().map(|(id, v)| (id, record_repo::cell_from_sql(old_type, v))).collect();
+    // Becoming a select from something else: the distinct values become the choices.
+    if type_changed && new.field_type.is_select() && new.choices().is_empty() {
+        let mut names: Vec<String> = Vec::new();
+        for (_, v) in &cells {
+            if let Some(t) = display(&old.dto, v) {
+                for part in t.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                    if !names.iter().any(|n| n.eq_ignore_ascii_case(part)) && names.len() < crate::server::constants::MAX_CHOICES {
+                        names.push(part.chars().take(crate::server::constants::MAX_NAME_CHARS).collect());
+                    }
+                }
+            }
+        }
+        let choices = names.into_iter().enumerate().map(|(i, name)| Choice { id: String::new(), name, color: CHOICE_COLORS[i % CHOICE_COLORS.len()].into() }).collect();
+        new.options = clean_options(new_type, Some(FieldOptions::Select { choices }))?;
+    }
+    let (mut rows, mut lost) = (Vec::with_capacity(cells.len()), Vec::new());
+    for (id, v) in cells {
+        let shown = display(&old.dto, &v);
+        let (stored, sql) = match super::record_service::normalize(&new, convert(&old.dto, &new, v)) {
+            Ok(x) => x,
+            Err(_) => (CellValue::Null, Value::Null),
+        };
+        if stored == CellValue::Null {
+            lost.extend(shown);
+        }
+        rows.push((id, sql));
+    }
+    Ok(Change { old, new, table, rows: Some(rows), lost })
+}
+
+/// Changes a field's name, type and/or options in one transaction. A type change converts every
+/// value (see `convert`); values that don't fit become empty (`preview_field_change` counts them).
+pub fn update_field(
+    c: &mut Connection,
+    field_id: &str,
+    name: Option<String>,
+    new_type: Option<FieldType>,
+    options: Option<FieldOptions>,
+) -> AppResult<FieldDto> {
+    let name = name.map(|n| validate::name(&n)).transpose()?;
+    let ch = plan(c, field_id, name.as_deref(), new_type, options)?;
+    let tx = c.transaction()?;
+    if let Some(rows) = &ch.rows {
+        let (table, col) = (&ch.table.db_table_name, &ch.old.db_field_name);
+        if ch.new.field_type.db_field_type() == ch.old.dto.field_type.db_field_type() {
+            record_repo::write_values(&tx, table, col, rows)?;
+        } else {
+            record_repo::retype_column(&tx, table, col, ch.new.field_type.db_field_type(), rows)?;
+        }
+    }
+    field_repo::update_def(&tx, field_id, &ch.new.name, ch.new.field_type, ch.new.options.as_ref())?;
+    super::view_service::prune_field(&tx, &ch.new, ch.new.field_type != ch.old.dto.field_type)?;
+    tx.commit()?;
+    Ok(ch.new)
+}
+
+pub fn preview_field_change(
+    c: &Connection,
+    field_id: &str,
+    new_type: Option<FieldType>,
+    options: Option<FieldOptions>,
+) -> AppResult<FieldChangePreview> {
+    let ch = plan(c, field_id, None, new_type, options)?;
+    Ok(FieldChangePreview { will_lose: ch.lost.len(), sample: ch.lost.into_iter().take(5).collect() })
+}
+
+/// Puts the field before `before_field_id` (at the end when None). The primary field stays first.
+pub fn move_field(c: &Connection, field_id: &str, before_field_id: Option<&str>) -> AppResult<FieldDto> {
+    let moved = field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?;
+    if moved.dto.is_primary {
+        return Err(AppError::Invalid("The primary field stays first".into()));
+    }
+    let others: Vec<FieldRow> = field_repo::list(c, &moved.dto.table_id)?.into_iter().filter(|f| f.dto.id != field_id).collect();
+    let at = match before_field_id {
+        // Never ahead of the primary field.
+        Some(b) => others.iter().position(|f| f.dto.id == b).ok_or(AppError::Invalid("That field isn't in this table".into()))?.max(1),
+        None => others.len(),
+    };
+    let order = order::between(at.checked_sub(1).map(|i| others[i].dto.order), others.get(at).map(|f| f.dto.order));
+    field_repo::set_order(c, field_id, order)?;
+    let mut dto = moved.dto;
+    dto.order = order;
+    Ok(dto)
 }

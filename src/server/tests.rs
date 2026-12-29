@@ -849,3 +849,135 @@ mod auto_fields {
         assert_eq!(record_service::list_records(&c, &t.id, 0, 10, None).unwrap().len(), 4);
     }
 }
+
+mod edit_field {
+    use super::setup;
+    use crate::models::{
+        CellValue as V, Choice, Conjunction, FieldDto, FieldOptions as O, FieldType as T, FilterCondition, FilterGroup,
+        FilterItem, FilterOperator, TableDto,
+    };
+    use crate::server::services::{field_service as fs, record_service, table_service, view_service};
+    use rusqlite::Connection;
+
+    /// A table with a text column "Col" holding the given values (one row each).
+    fn fx(vals: &[&str]) -> (Connection, TableDto, FieldDto, Vec<String>) {
+        let (mut c, base) = setup();
+        let t = table_service::create_table(&mut c, &base, None, None).unwrap();
+        let f = fs::create_field(&mut c, &t.id, Some("Col".into()), T::SingleLineText, None).unwrap();
+        while record_service::list_records(&c, &t.id, 0, 100, None).unwrap().len() < vals.len() {
+            record_service::create_record(&c, &t.id).unwrap();
+        }
+        let ids: Vec<String> = record_service::list_records(&c, &t.id, 0, 100, None).unwrap().into_iter().map(|r| r.id).collect();
+        for (id, v) in ids.iter().zip(vals) {
+            let v = if v.is_empty() { V::Null } else { V::Text(v.to_string()) };
+            record_service::update_cell(&c, &t.id, id, &f.id, v).unwrap();
+        }
+        (c, t, f, ids)
+    }
+
+    fn col(c: &Connection, t: &TableDto, f: &FieldDto, n: usize) -> Vec<V> {
+        record_service::list_records(c, &t.id, 0, 100, None).unwrap().iter().take(n).map(|r| r.cells[&f.id].clone()).collect()
+    }
+
+    #[test]
+    fn text_to_number_and_back_with_preview() {
+        let (mut c, t, f, _) = fx(&["$1,200.50", "abc", "5", ""]);
+        let p = fs::preview_field_change(&c, &f.id, Some(T::Number), None).unwrap();
+        assert_eq!((p.will_lose, p.sample), (1, vec!["abc".to_string()]));
+        let n = fs::update_field(&mut c, &f.id, None, Some(T::Number), None).unwrap();
+        assert_eq!(n.field_type, T::Number);
+        assert_eq!(col(&c, &t, &f, 4), [V::Number(1200.5), V::Null, V::Number(5.0), V::Null]);
+        fs::update_field(&mut c, &f.id, Some("Renamed".into()), Some(T::SingleLineText), None).unwrap();
+        assert_eq!(col(&c, &t, &f, 3)[2], V::Text("5".into()));
+        assert_eq!(table_service::get_table(&c, &t.id).unwrap().fields[1].name, "Renamed");
+    }
+
+    #[test]
+    fn text_to_select_makes_choices_and_back() {
+        let (mut c, t, f, _) = fx(&["red", "Blue", "red", ""]);
+        let s = fs::update_field(&mut c, &f.id, None, Some(T::SingleSelect), None).unwrap();
+        assert_eq!(s.choices().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["red", "Blue"]);
+        let ids: Vec<String> = s.choices().iter().map(|c| c.id.clone()).collect();
+        let sel = |i: usize| V::Select(vec![ids[i].clone()]);
+        assert_eq!(col(&c, &t, &f, 4), [sel(0), sel(1), sel(0), V::Null]);
+        fs::update_field(&mut c, &f.id, None, Some(T::SingleLineText), None).unwrap();
+        assert_eq!(col(&c, &t, &f, 3), [V::Text("red".into()), V::Text("Blue".into()), V::Text("red".into())]);
+    }
+
+    #[test]
+    fn other_conversions() {
+        let (mut c, t, f, _) = fx(&["yes", "no", "2024/03/01", ""]);
+        fs::update_field(&mut c, &f.id, None, Some(T::Checkbox), None).unwrap();
+        assert_eq!(col(&c, &t, &f, 3), [V::Bool(true), V::Null, V::Null]); // "no" and unknown text are unchecked
+        let (mut c, t, f, _) = fx(&["2024/03/01", "x"]);
+        fs::update_field(&mut c, &f.id, None, Some(T::Date), None).unwrap();
+        assert_eq!(col(&c, &t, &f, 2), [V::Date("2024-03-01".into()), V::Null]);
+        fs::update_field(&mut c, &f.id, None, Some(T::SingleLineText), None).unwrap();
+        assert_eq!(col(&c, &t, &f, 1), [V::Text("2024-03-01".into())]);
+    }
+
+    #[test]
+    fn removing_a_choice_clears_it_and_rating_shrinks() {
+        let (mut c, t, f, ids) = fx(&["a, b", "b"]);
+        let m = fs::update_field(&mut c, &f.id, None, Some(T::MultipleSelect), None).unwrap();
+        let (a, b) = (m.choices()[0].clone(), m.choices()[1].clone());
+        assert_eq!(col(&c, &t, &f, 2), [V::Select(vec![a.id.clone(), b.id.clone()]), V::Select(vec![b.id.clone()])]);
+        // Keep only "b" (same id), rename it, add "c".
+        let opts = O::Select { choices: vec![Choice { name: "B!".into(), ..b.clone() }, Choice { id: String::new(), name: "c".into(), color: "red".into() }] };
+        fs::update_field(&mut c, &f.id, None, None, Some(opts)).unwrap();
+        assert_eq!(col(&c, &t, &f, 2), [V::Select(vec![b.id.clone()]), V::Select(vec![b.id.clone()])]);
+        let _ = ids;
+
+        let (mut c, t, f, ids) = fx(&["5", "2"]);
+        let r = fs::update_field(&mut c, &f.id, None, Some(T::Rating), Some(O::Rating { max: 10 })).unwrap();
+        assert_eq!(col(&c, &t, &f, 2), [V::Number(5.0), V::Number(2.0)]);
+        let _ = (r, ids);
+        fs::update_field(&mut c, &f.id, None, None, Some(O::Rating { max: 3 })).unwrap();
+        assert_eq!(col(&c, &t, &f, 2), [V::Number(3.0), V::Number(2.0)]);
+    }
+
+    #[test]
+    fn rules_and_pruned_filters() {
+        let (mut c, t, f, _) = fx(&["a", "b"]);
+        // Primary field: can't become a multiple select; links and computed fields keep their type.
+        let primary = t.fields[0].clone();
+        assert!(fs::update_field(&mut c, &primary.id, None, Some(T::MultipleSelect), None).is_err());
+        assert!(fs::update_field(&mut c, &primary.id, None, Some(T::LongText), None).is_ok());
+        let auto = fs::create_field(&mut c, &t.id, None, T::AutoNumber, None).unwrap();
+        assert!(fs::update_field(&mut c, &auto.id, None, Some(T::SingleLineText), None).is_err());
+        assert!(fs::update_field(&mut c, &f.id, None, Some(T::Link), None).is_err());
+        assert!(fs::update_field(&mut c, &auto.id, Some("No.".into()), None, None).is_ok()); // renaming is fine
+
+        // A filter on the field goes when its type changes.
+        let view = view_service::default_view(&c, &t.id).unwrap().id;
+        let cond = FilterCondition { field_id: f.id.clone(), operator: FilterOperator::Contains, value: Some("a".into()) };
+        view_service::set_filter(&c, &view, Some(FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] })).unwrap();
+        assert_eq!(record_service::list_records(&c, &t.id, 0, 10, None).unwrap().len(), 1);
+        fs::update_field(&mut c, &f.id, None, Some(T::Number), None).unwrap();
+        assert!(view_service::default_view(&c, &t.id).unwrap().filter.is_none());
+        assert_eq!(record_service::list_records(&c, &t.id, 0, 10, None).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn reorder_and_width() {
+        let (mut c, t, a, _) = fx(&["x"]);
+        let b = fs::create_field(&mut c, &t.id, Some("B".into()), T::Number, None).unwrap();
+        let d = fs::create_field(&mut c, &t.id, Some("D".into()), T::Number, None).unwrap();
+        let names = |c: &Connection| table_service::get_table(c, &t.id).unwrap().fields.into_iter().map(|f| f.name).collect::<Vec<_>>();
+        assert_eq!(names(&c), ["Name", "Col", "B", "D"]);
+        fs::move_field(&c, &d.id, Some(&a.id)).unwrap();
+        assert_eq!(names(&c), ["Name", "D", "Col", "B"]);
+        fs::move_field(&c, &d.id, Some(&t.fields[0].id)).unwrap(); // before the primary: right after it
+        assert_eq!(names(&c), ["Name", "D", "Col", "B"]);
+        fs::move_field(&c, &a.id, None).unwrap();
+        assert_eq!(names(&c), ["Name", "D", "B", "Col"]);
+        assert!(fs::move_field(&c, &t.fields[0].id, None).is_err());
+        let _ = b;
+
+        let view = view_service::default_view(&c, &t.id).unwrap().id;
+        assert_eq!(view_service::set_column_width(&c, &view, &a.id, 5).unwrap().column_meta[&a.id].width, Some(60));
+        assert_eq!(view_service::set_column_width(&c, &view, &a.id, 99999).unwrap().column_meta[&a.id].width, Some(800));
+        assert_eq!(view_service::set_column_width(&c, &view, &a.id, 240).unwrap().column_meta[&a.id].width, Some(240));
+        assert!(view_service::set_column_width(&c, &view, "fldNope", 100).is_err());
+    }
+}
