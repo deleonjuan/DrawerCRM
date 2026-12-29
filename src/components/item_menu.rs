@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use super::confirm_dialog::ConfirmDialog;
 use super::popover::Popover;
+use super::toast::use_toasts;
 use crate::models::DeleteKind;
 use crate::modules::tables::queries::{delete_item, describe_delete};
 
@@ -12,6 +13,7 @@ pub fn DeleteDialog(kind: DeleteKind, id: String, name: String, on_close: EventH
     let summary = use_resource(move || describe_delete(kind, sid.clone()));
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let toasts = use_toasts();
 
     let detail = match &*summary.read() {
         Some(Ok(s)) => s.describe(),
@@ -21,8 +23,8 @@ pub fn DeleteDialog(kind: DeleteKind, id: String, name: String, on_close: EventH
     rsx! {
         ConfirmDialog {
             title: format!("Delete {}", kind.label()),
-            message: format!("Delete the {} “{name}”? {detail} This can't be undone.", kind.label()),
-            confirm_label: "Delete",
+            message: format!("Move the {} “{name}” to the trash? {detail} You can restore it from the trash for 30 days.", kind.label()),
+            confirm_label: "Move to trash",
             busy: busy(),
             error: error(),
             on_close,
@@ -32,7 +34,10 @@ pub fn DeleteDialog(kind: DeleteKind, id: String, name: String, on_close: EventH
                 error.set(None);
                 spawn(async move {
                     match delete_item(kind, id).await {
-                        Ok(()) => on_deleted.call(()),
+                        Ok(t) => {
+                            toasts.show(t.message, Some(t.batch_id));
+                            on_deleted.call(());
+                        }
                         Err(e) => {
                             error.set(Some(e.to_string()));
                             busy.set(false);

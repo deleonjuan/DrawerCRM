@@ -72,12 +72,26 @@ pub fn insert(
 }
 
 pub fn list(c: &Connection, table_id: &str) -> rusqlite::Result<Vec<FieldRow>> {
-    let mut st = c.prepare(&format!(r#"SELECT {COLS} FROM field WHERE table_id = ?1 ORDER BY "order""#))?;
+    list_where(c, table_id, "AND deleted_time IS NULL")
+}
+
+/// Also the fields in the trash.
+pub fn list_any(c: &Connection, table_id: &str) -> rusqlite::Result<Vec<FieldRow>> {
+    list_where(c, table_id, "")
+}
+
+fn list_where(c: &Connection, table_id: &str, extra: &str) -> rusqlite::Result<Vec<FieldRow>> {
+    let mut st = c.prepare(&format!(r#"SELECT {COLS} FROM field WHERE table_id = ?1 {extra} ORDER BY "order""#))?;
     let rows = st.query_map([table_id], from_row)?.collect();
     rows
 }
 
 pub fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<FieldRow>> {
+    c.query_row(&format!("SELECT {COLS} FROM field WHERE id = ?1 AND deleted_time IS NULL"), [id], from_row).optional()
+}
+
+/// Also a field in the trash.
+pub fn get_any(c: &Connection, id: &str) -> rusqlite::Result<Option<FieldRow>> {
     c.query_row(&format!("SELECT {COLS} FROM field WHERE id = ?1"), [id], from_row).optional()
 }
 
@@ -93,7 +107,7 @@ pub fn max_order(c: &Connection, table_id: &str) -> rusqlite::Result<Option<f64>
 }
 
 pub fn count(c: &Connection, table_id: &str) -> rusqlite::Result<i64> {
-    c.query_row("SELECT COUNT(*) FROM field WHERE table_id = ?1", [table_id], |r| r.get(0))
+    c.query_row("SELECT COUNT(*) FROM field WHERE table_id = ?1 AND deleted_time IS NULL", [table_id], |r| r.get(0))
 }
 
 /// Only the server rewrites options (to set a link's symmetric field once both exist).
@@ -121,15 +135,16 @@ pub fn delete(c: &Connection, id: &str) -> rusqlite::Result<usize> {
 }
 
 pub fn names(c: &Connection, table_id: &str) -> rusqlite::Result<Vec<String>> {
-    let mut st = c.prepare("SELECT name FROM field WHERE table_id = ?1")?;
+    let mut st = c.prepare("SELECT name FROM field WHERE table_id = ?1 AND deleted_time IS NULL")?;
     let rows = st.query_map([table_id], |r| r.get(0))?.collect();
     rows
 }
 
-/// Link fields of other tables that point at `table_id`.
-pub fn links_to(c: &Connection, table_id: &str) -> rusqlite::Result<Vec<FieldRow>> {
+/// Link fields of other tables that point at `table_id` (`all`: also the ones in the trash).
+pub fn links_to(c: &Connection, table_id: &str, all: bool) -> rusqlite::Result<Vec<FieldRow>> {
+    let live = if all { "" } else { "AND deleted_time IS NULL" };
     let mut st = c.prepare(&format!(
-        "SELECT {COLS} FROM field WHERE type = 'link' AND table_id != ?1 AND json_extract(options, '$.foreign_table_id') = ?1"
+        "SELECT {COLS} FROM field WHERE type = 'link' AND table_id != ?1 AND json_extract(options, '$.foreign_table_id') = ?1 {live}"
     ))?;
     let rows = st.query_map([table_id], from_row)?.collect();
     rows
@@ -138,7 +153,22 @@ pub fn links_to(c: &Connection, table_id: &str) -> rusqlite::Result<Vec<FieldRow
 /// How many other fields mention `field_id` in their options (lookups, rollups, link labels…).
 pub fn count_mentions(c: &Connection, field_id: &str, except: &[&str]) -> rusqlite::Result<usize> {
     let like = format!("%\"{field_id}\"%");
-    let mut st = c.prepare("SELECT id FROM field WHERE options LIKE ?1")?;
+    let mut st = c.prepare("SELECT id FROM field WHERE options LIKE ?1 AND deleted_time IS NULL")?;
     let ids: Vec<String> = st.query_map([like], |r| r.get(0))?.collect::<Result<_, _>>()?;
     Ok(ids.iter().filter(|i| i.as_str() != field_id && !except.contains(&i.as_str())).count())
+}
+
+/// Ids of every field of the table, trashed or not, without reading their types (so a field type
+/// this build doesn't know, from another version of the app, can still be deleted).
+pub fn ids_any(c: &Connection, table_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT id FROM field WHERE table_id = ?1")?;
+    let rows = st.query_map([table_id], |r| r.get(0))?.collect();
+    rows
+}
+
+/// Does the table already have a field on this system column, trashed or not? (`db_field_name` is unique per table.)
+pub fn system_column_taken(c: &Connection, table_id: &str, column: &str) -> rusqlite::Result<bool> {
+    c.query_row("SELECT 1 FROM field WHERE table_id = ?1 AND db_field_name = ?2", params![table_id, column], |_| Ok(()))
+        .optional()
+        .map(|r| r.is_some())
 }

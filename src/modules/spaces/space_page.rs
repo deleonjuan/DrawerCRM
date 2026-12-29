@@ -4,6 +4,7 @@ use super::components::{BasesList, CreateSpaceDialog, SpaceSwitcher};
 use super::hooks::use_spaces;
 use super::queries::visit_space;
 use crate::components::button::{Button, ButtonVariant};
+use crate::components::toast::use_toasts;
 use crate::modules::bases::queries::{create_base, list_bases};
 use crate::modules::layout::Page;
 use crate::routes::Route;
@@ -23,7 +24,11 @@ fn SpaceView(space_id: String) -> Element {
     let nav = navigator();
     let mut spaces = use_spaces();
     let sid = space_id.clone();
-    let mut bases = use_resource(move || list_bases(sid.clone()));
+    let toasts = use_toasts();
+    let mut bases = use_resource(move || {
+        let _ = toasts.version();
+        list_bases(sid.clone())
+    });
     let mut creating_space = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
 
@@ -51,6 +56,13 @@ fn SpaceView(space_id: String) -> Element {
                     }
                 },
                 actions: rsx! {
+                    Button {
+                        variant: ButtonVariant::Ghost,
+                        onclick: move |_| {
+                            nav.push(Route::Trash {});
+                        },
+                        "Trash"
+                    }
                     Button {
                         variant: ButtonVariant::Outline,
                         onclick: move |_| creating_space.set(true),

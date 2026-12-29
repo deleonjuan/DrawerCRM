@@ -168,16 +168,6 @@ fn existing_ids(c: &Connection, db_table: &str, ids: Vec<String>) -> AppResult<V
     Ok(seen)
 }
 
-/// Deletes records and every link to or from them. Returns the ids deleted.
-pub fn delete_records(c: &mut Connection, table_id: &str, ids: Vec<String>) -> AppResult<Vec<String>> {
-    let t = require_table(c, table_id)?;
-    let ids = existing_ids(c, &t.db_table_name, ids)?;
-    let tx = c.transaction()?;
-    crate::server::repos::link_repo::delete_for_records(&tx, &ids)?;
-    record_repo::delete_rows(&tx, &t.db_table_name, &ids)?;
-    tx.commit()?;
-    Ok(ids)
-}
 
 /// Copies of these records (stored values and links), as new rows at the end.
 pub fn duplicate_records(c: &mut Connection, table_id: &str, ids: Vec<String>) -> AppResult<Vec<RecordDto>> {

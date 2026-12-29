@@ -74,6 +74,8 @@ pub fn list_named(c: &Connection, base_id: &str) -> rusqlite::Result<Vec<NodeDto
            LEFT JOIN table_meta t ON n.resource_type = 'table' AND t.id = n.resource_id
            LEFT JOIN base_node_folder f ON n.resource_type = 'folder' AND f.id = n.resource_id
            WHERE n.base_id = ?1
+             AND (n.resource_type != 'table' OR t.deleted_time IS NULL)
+             AND (n.resource_type != 'folder' OR f.deleted_time IS NULL)
            ORDER BY n."order""#,
     )?;
     let rows = st.query_map([base_id], |r| {
@@ -116,7 +118,15 @@ pub fn next_order(c: &Connection, base_id: &str, parent_id: Option<&str>, after:
 }
 
 pub fn has_children(c: &Connection, node_id: &str) -> rusqlite::Result<bool> {
-    c.query_row("SELECT 1 FROM base_node WHERE parent_id = ?1 LIMIT 1", [node_id], |_| Ok(())).optional().map(|r| r.is_some())
+    // Tables in the trash don't count: they come back to the folder when restored.
+    c.query_row(
+        "SELECT 1 FROM base_node n JOIN table_meta t ON n.resource_type = 'table' AND t.id = n.resource_id
+         WHERE n.parent_id = ?1 AND t.deleted_time IS NULL LIMIT 1",
+        [node_id],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|r| r.is_some())
 }
 
 pub fn delete_resource(c: &Connection, resource_type: &str, resource_id: &str) -> rusqlite::Result<usize> {

@@ -48,7 +48,8 @@ pub fn fill(c: &Connection, fields: &[FieldRow], records: &mut [RecordDto]) -> A
         let titles = record_repo::titles(c, &t.table.db_table_name, &t.title_col, &to)?;
         let mut by_record: HashMap<&str, Vec<LinkRef>> = HashMap::new();
         for (from, to) in &edges {
-            let title = titles.get(to).cloned().unwrap_or_default();
+            // A linked record in the trash has no title here: it stays hidden until restored.
+            let Some(title) = titles.get(to).cloned() else { continue };
             by_record.entry(from).or_default().push(LinkRef { id: to.clone(), title });
         }
         for r in records.iter_mut() {

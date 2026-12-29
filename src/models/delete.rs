@@ -62,3 +62,63 @@ impl DeleteSummary {
         s
     }
 }
+
+/// What one delete moved to the trash; the batch id restores it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Trashed {
+    pub batch_id: String,
+    /// "3 records deleted", "Table “Deals” deleted".
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrashKind {
+    Record,
+    Field,
+    Table,
+    Folder,
+    Base,
+    Space,
+}
+
+impl TrashKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TrashKind::Record => "record",
+            TrashKind::Field => "field",
+            TrashKind::Table => "table",
+            TrashKind::Folder => "folder",
+            TrashKind::Base => "base",
+            TrashKind::Space => "space",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Record, Self::Field, Self::Table, Self::Folder, Self::Base, Self::Space].into_iter().find(|k| k.as_str() == s)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TrashKind::Record => "Records",
+            TrashKind::Field => "Field",
+            TrashKind::Table => "Table",
+            TrashKind::Folder => "Folder",
+            TrashKind::Base => "Base",
+            TrashKind::Space => "Space",
+        }
+    }
+}
+
+/// One line of the trash page (one delete action).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrashItem {
+    pub id: String,
+    pub kind: TrashKind,
+    pub name: String,
+    /// Records in a record batch.
+    pub count: usize,
+    /// Where it was: the table, base or space it belonged to.
+    pub parent: String,
+    pub deleted_ago_secs: i64,
+}

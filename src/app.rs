@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::utils::glass::apply_native_glass;
+use crate::components::toast::{provide_toasts, ToastHost};
 use crate::modules::auth::provide_auth;
 use crate::routes::Route;
 
@@ -21,6 +22,7 @@ pub fn App() -> Element {
     // App is dark-only; the component theme keys off this attribute.
     use_hook(|| document::eval("document.documentElement.dataset.theme='dark'; document.documentElement.classList.add('dark')"));
     provide_auth();
+    provide_toasts();
 
     rsx! {
         document::Link { rel: "icon", href: FAVICON }
@@ -29,5 +31,6 @@ pub fn App() -> Element {
             document::Link { rel: "stylesheet", href: css }
         }
         Router::<Route> {}
+        ToastHost {}
     }
 }

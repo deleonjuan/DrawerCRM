@@ -32,7 +32,9 @@ pub fn create_table(c: &Connection, table: &str) -> rusqlite::Result<()> {
            __auto_number        INTEGER PRIMARY KEY AUTOINCREMENT,
            __id                 TEXT NOT NULL UNIQUE,
            __created_time       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-           __last_modified_time TEXT
+           __last_modified_time TEXT,
+           __deleted_time       TEXT,
+           __deleted_batch      TEXT
          )",
         ident(table)
     ))
@@ -93,7 +95,7 @@ pub fn list(
 pub fn update_cell(c: &Connection, table: &str, record_id: &str, column: &str, value: Value) -> rusqlite::Result<usize> {
     c.execute(
         &format!(
-            "UPDATE {} SET {} = ?1, __last_modified_time = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE __id = ?2",
+            "UPDATE {} SET {} = ?1, __last_modified_time = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE __id = ?2 AND __deleted_time IS NULL",
             ident(table),
             ident(column)
         ),
@@ -128,7 +130,7 @@ pub fn titles(c: &Connection, table: &str, column: &str, ids: &[String]) -> rusq
         return Ok(HashMap::new());
     }
     let marks = vec!["?"; ids.len()].join(",");
-    let sql = format!("SELECT __id, {} FROM {} WHERE __id IN ({marks})", text_of(&ident(column)), ident(table));
+    let sql = format!("SELECT __id, {} FROM {} WHERE __id IN ({marks}) AND __deleted_time IS NULL", text_of(&ident(column)), ident(table));
     let mut st = c.prepare(&sql)?;
     let rows = st.query_map(params_from_iter(ids), |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default())))?;
     rows.collect()
@@ -140,7 +142,7 @@ pub fn count_existing(c: &Connection, table: &str, ids: &[String]) -> rusqlite::
         return Ok(0);
     }
     let marks = vec!["?"; ids.len()].join(",");
-    let sql = format!("SELECT COUNT(*) FROM {} WHERE __id IN ({marks})", ident(table));
+    let sql = format!("SELECT COUNT(*) FROM {} WHERE __id IN ({marks}) AND __deleted_time IS NULL", ident(table));
     c.query_row(&sql, params_from_iter(ids), |r| r.get::<_, i64>(0)).map(|n| n as usize)
 }
 
@@ -165,7 +167,7 @@ pub fn search_titles(
 ) -> rusqlite::Result<Vec<(String, String)>> {
     let txt = text_of(&ident(column));
     let sql = format!(
-        "SELECT __id, COALESCE({txt}, '') FROM {} WHERE (?1 = '' OR instr(lower({txt}), lower(?1)) > 0)
+        "SELECT __id, COALESCE({txt}, '') FROM {} WHERE __deleted_time IS NULL AND (?1 = '' OR instr(lower({txt}), lower(?1)) > 0)
          ORDER BY __auto_number LIMIT ?2 OFFSET ?3",
         ident(table)
     );
@@ -224,7 +226,7 @@ pub fn delete_rows(c: &Connection, table: &str, ids: &[String]) -> rusqlite::Res
 }
 
 pub fn count(c: &Connection, table: &str) -> rusqlite::Result<i64> {
-    c.query_row(&format!("SELECT COUNT(*) FROM {}", ident(table)), [], |r| r.get(0))
+    c.query_row(&format!("SELECT COUNT(*) FROM {} WHERE __deleted_time IS NULL", ident(table)), [], |r| r.get(0))
 }
 
 /// Not for system columns (they belong to the record table itself).
@@ -261,7 +263,33 @@ pub fn copy_row(
 
 /// Every record id, oldest first.
 pub fn all_ids(c: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
-    let mut st = c.prepare(&format!("SELECT __id FROM {} ORDER BY __auto_number", ident(table)))?;
+    let mut st = c.prepare(&format!("SELECT __id FROM {} WHERE __deleted_time IS NULL ORDER BY __auto_number", ident(table)))?;
     let rows = st.query_map([], |r| r.get(0))?.collect();
+    rows
+}
+
+/// Puts records in the trash under `batch` (those already there keep their own batch).
+pub fn mark_deleted(c: &Connection, table: &str, ids: &[String], batch: &str) -> rusqlite::Result<usize> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let marks = vec!["?"; ids.len()].join(",");
+    c.execute(
+        &format!(
+            "UPDATE {} SET __deleted_time = strftime('%Y-%m-%dT%H:%M:%fZ','now'), __deleted_batch = ?
+             WHERE __deleted_time IS NULL AND __id IN ({marks})",
+            ident(table)
+        ),
+        params_from_iter(std::iter::once(batch).chain(ids.iter().map(String::as_str))),
+    )
+}
+
+pub fn unmark_deleted(c: &Connection, table: &str, batch: &str) -> rusqlite::Result<usize> {
+    c.execute(&format!("UPDATE {} SET __deleted_time = NULL, __deleted_batch = NULL WHERE __deleted_batch = ?1", ident(table)), [batch])
+}
+
+pub fn ids_in_batch(c: &Connection, table: &str, batch: &str) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(&format!("SELECT __id FROM {} WHERE __deleted_batch = ?1", ident(table)))?;
+    let rows = st.query_map([batch], |r| r.get(0))?.collect();
     rows
 }

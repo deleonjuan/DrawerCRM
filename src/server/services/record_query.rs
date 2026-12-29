@@ -51,7 +51,9 @@ pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &
         })
         .collect();
     let mut params = Vec::new();
-    let mut clauses: Vec<String> = view.filter.as_ref().and_then(|g| group_sql(g, &cols, &ctx, &mut params)).into_iter().collect();
+    // Records in the trash are never listed.
+    let mut clauses: Vec<String> = vec!["__deleted_time IS NULL".into()];
+    clauses.extend(view.filter.as_ref().and_then(|g| group_sql(g, &cols, &ctx, &mut params)));
     if let Some(q) = search.map(str::trim).filter(|q| !q.is_empty()) {
         let any: Vec<String> = fields
             .iter()
@@ -101,7 +103,8 @@ fn sort_expr(f: &FieldRow, ctx: &Ctx) -> String {
             // The first linked record's title.
             Some((ft, fc)) => format!(
                 r#"(SELECT CAST(f.{} AS TEXT) FROM link_edge e JOIN {} f ON f.__id = e.to_record_id
-                    WHERE e.field_id = {} AND e.from_record_id = {}.__id ORDER BY e."order" LIMIT 1) COLLATE NOCASE"#,
+                    WHERE e.field_id = {} AND e.from_record_id = {}.__id AND f.__deleted_time IS NULL
+                    ORDER BY e."order" LIMIT 1) COLLATE NOCASE"#,
                 ident(fc),
                 ident(ft),
                 lit(&f.dto.id),
@@ -178,7 +181,7 @@ fn condition_sql(
                 params.push(Value::Text(value.to_string()));
                 format!(
                     "EXISTS (SELECT 1 FROM link_edge e JOIN {} f ON f.__id = e.to_record_id WHERE {mine}
-                     AND instr(lower(CAST(f.{} AS TEXT)), lower(?)) > 0)",
+                     AND f.__deleted_time IS NULL AND instr(lower(CAST(f.{} AS TEXT)), lower(?)) > 0)",
                     ident(fname),
                     ident(fcol)
                 )

@@ -8,11 +8,11 @@ fn dto(r: &Row) -> rusqlite::Result<BaseDto> {
 }
 
 pub fn exists(c: &Connection, id: &str) -> rusqlite::Result<bool> {
-    c.query_row("SELECT 1 FROM base WHERE id = ?1", [id], |_| Ok(())).optional().map(|r| r.is_some())
+    c.query_row("SELECT 1 FROM base WHERE id = ?1 AND deleted_time IS NULL", [id], |_| Ok(())).optional().map(|r| r.is_some())
 }
 
 pub fn get(c: &Connection, id: &str) -> rusqlite::Result<Option<BaseDto>> {
-    c.query_row("SELECT id, space_id, name FROM base WHERE id = ?1", [id], dto).optional()
+    c.query_row("SELECT id, space_id, name FROM base WHERE id = ?1 AND deleted_time IS NULL", [id], dto).optional()
 }
 
 pub fn insert(c: &Connection, space_id: &str, name: &str, order: f64) -> rusqlite::Result<BaseDto> {
@@ -36,7 +36,7 @@ pub fn max_order(c: &Connection, space_id: &str) -> rusqlite::Result<Option<f64>
 }
 
 pub fn names_in_space(c: &Connection, space_id: &str) -> rusqlite::Result<Vec<String>> {
-    let mut st = c.prepare("SELECT name FROM base WHERE space_id = ?1")?;
+    let mut st = c.prepare("SELECT name FROM base WHERE space_id = ?1 AND deleted_time IS NULL")?;
     let rows = st.query_map([space_id], |r| r.get(0))?.collect();
     rows
 }
@@ -49,7 +49,7 @@ pub fn list_in_space(c: &Connection, space_id: &str) -> rusqlite::Result<Vec<Bas
                   CAST(strftime('%s','now') AS INTEGER) - CAST(strftime('%s', v.last_visit_time) AS INTEGER)
            FROM base b
            LEFT JOIN last_visit v ON v.resource_type = 'base' AND v.resource_id = b.id
-           WHERE b.space_id = ?1
+           WHERE b.space_id = ?1 AND b.deleted_time IS NULL
            ORDER BY b."order", b.created_time"#,
     )?;
     let rows = st
@@ -64,8 +64,13 @@ pub fn delete(c: &Connection, id: &str) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM base WHERE id = ?1", [id])
 }
 
-pub fn ids_in_space(c: &Connection, space_id: &str) -> rusqlite::Result<Vec<String>> {
-    let mut st = c.prepare("SELECT id FROM base WHERE space_id = ?1")?;
+/// `all`: also the ones in the trash.
+pub fn ids_in_space(c: &Connection, space_id: &str, all: bool) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(if all {
+        "SELECT id FROM base WHERE space_id = ?1"
+    } else {
+        "SELECT id FROM base WHERE space_id = ?1 AND deleted_time IS NULL"
+    })?;
     let rows = st.query_map([space_id], |r| r.get(0))?.collect();
     rows
 }

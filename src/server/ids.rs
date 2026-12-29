@@ -9,6 +9,7 @@ pub const TABLE: &str = "tbl";
 pub const FIELD: &str = "fld";
 pub const RECORD: &str = "rec";
 pub const VIEW: &str = "viw";
+pub const TRASH: &str = "trs";
 
 pub fn new_id(prefix: &str) -> String {
     format!("{prefix}{}", Alphanumeric.sample_string(&mut rand::rng(), 16))

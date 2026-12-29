@@ -1,4 +1,4 @@
-mod migrate;
+pub(crate) mod migrate;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -19,6 +19,8 @@ pub fn open(path: &str) -> AppResult<Connection> {
     c.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
     c.pragma_update(None, "foreign_keys", true)?;
     migrate::run(&mut c)?;
+    // What has been in the trash too long goes for good.
+    super::services::trash_service::purge_expired(&mut c)?;
     Ok(c)
 }
 

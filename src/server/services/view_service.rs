@@ -148,7 +148,7 @@ pub fn remove_field_refs(c: &Connection, table_id: &str, field_id: &str) -> AppR
         }
         g.items.retain(|i| !matches!(i, FilterItem::Group(g) if g.items.is_empty()));
     }
-    let mut view = default_view(c, table_id)?;
+    let Some(mut view) = view_repo::first_for_table(c, table_id)? else { return Ok(()) };
     if let Some(g) = &mut view.filter {
         prune(g, field_id);
         if g.items.is_empty() {

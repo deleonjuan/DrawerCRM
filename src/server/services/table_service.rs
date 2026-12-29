@@ -64,14 +64,7 @@ pub fn rename_table(c: &Connection, table_id: &str, name: &str) -> AppResult<()>
 
 pub fn list_tables(c: &Connection, base_id: &str) -> AppResult<Vec<TableRef>> {
     require_base(c, base_id)?;
-    Ok(table_repo::list_in_base(c, base_id)?.into_iter().map(|(id, name)| TableRef { id, name }).collect())
-}
-
-pub fn delete_table(c: &mut Connection, table_id: &str) -> AppResult<()> {
-    require_table(c, table_id)?;
-    let tx = c.transaction()?;
-    super::purge::purge_table(&tx, table_id)?;
-    Ok(tx.commit()?)
+    Ok(table_repo::list_in_base(c, base_id, false)?.into_iter().map(|(id, name)| TableRef { id, name }).collect())
 }
 
 /// A copy named "<name> copy" next to the original, with new field and record ids. Links to other

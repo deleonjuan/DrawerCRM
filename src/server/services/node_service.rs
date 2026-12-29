@@ -101,15 +101,3 @@ pub fn move_node(c: &Connection, node_id: &str, parent_id: Option<&str>, before_
     Ok(())
 }
 
-/// An empty folder (move or delete its tables first).
-pub fn delete_folder(c: &mut Connection, folder_id: &str) -> AppResult<()> {
-    folder_repo::base_of(c, folder_id)?.ok_or(AppError::NotFound("folder"))?;
-    let (node_id, _, _) = node_repo::position_of(c, node_repo::FOLDER, folder_id)?.ok_or(AppError::NotFound("folder"))?;
-    if node_repo::has_children(c, &node_id)? {
-        return Err(AppError::Invalid("Move or delete the tables in this folder first".into()));
-    }
-    let tx = c.transaction()?;
-    node_repo::delete_resource(&tx, node_repo::FOLDER, folder_id)?;
-    folder_repo::delete(&tx, folder_id)?;
-    Ok(tx.commit()?)
-}

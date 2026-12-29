@@ -39,10 +39,3 @@ pub fn visit_space(c: &Connection, space_id: &str) -> AppResult<()> {
     Ok(visit_repo::touch(c, visit_repo::SPACE, space_id, "")?)
 }
 
-/// The space with all its bases, tables and records.
-pub fn delete_space(c: &mut Connection, space_id: &str) -> AppResult<()> {
-    require_space(c, space_id)?;
-    let tx = c.transaction()?;
-    super::purge::purge_space(&tx, space_id)?;
-    Ok(tx.commit()?)
-}

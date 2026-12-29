@@ -91,8 +91,9 @@ pub fn create_field(
     let table = require_table(c, table_id)?;
     // An auto field reads a system column, which a table has only once.
     if let Some(col) = field_type.system_column() {
-        if field_repo::list(c, table_id)?.iter().any(|f| f.dto.field_type.system_column() == Some(col)) {
-            return Err(AppError::Invalid("This table already has that automatic field".into()));
+        // Trashed ones count too: they still hold the column until deleted for good.
+        if field_repo::system_column_taken(c, table_id, col)? {
+            return Err(AppError::Invalid("This table already has that automatic field (it may be in the trash)".into()));
         }
     }
     let name = match name {
@@ -338,24 +339,6 @@ pub fn move_field(c: &Connection, field_id: &str, before_field_id: Option<&str>)
     Ok(dto)
 }
 
-/// Deletes a field (not the primary one) and, for a two-way link, its mirror. Returns the ids removed.
-pub fn delete_field(c: &mut Connection, field_id: &str) -> AppResult<Vec<String>> {
-    let f = field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?;
-    if f.dto.is_primary {
-        return Err(AppError::Invalid("The primary field can't be deleted".into()));
-    }
-    let mut doomed = vec![f];
-    if let Some(mirror) = super::purge::mirror_of(&doomed[0]).and_then(|id| field_repo::get(c, &id).transpose()) {
-        doomed.push(mirror?);
-    }
-    let tx = c.transaction()?;
-    for f in &doomed {
-        let table = require_table(&tx, &f.dto.table_id)?;
-        super::purge::purge_field(&tx, f, &table.db_table_name)?;
-    }
-    tx.commit()?;
-    Ok(doomed.into_iter().map(|f| f.dto.id).collect())
-}
 
 /// A copy named "<name> copy" right after the original. A link is copied as a one-way link; a
 /// computed field keeps its options; with `with_data` the values come along.

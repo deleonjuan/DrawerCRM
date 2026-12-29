@@ -6,6 +6,7 @@ pub mod link_repo;
 pub mod node_repo;
 pub mod record_repo;
 pub mod table_repo;
+pub mod trash_repo;
 pub mod view_repo;
 pub mod space_repo;
 pub mod visit_repo;

@@ -994,6 +994,38 @@ mod deletes {
     };
     use rusqlite::Connection;
 
+    use crate::server::services::trash_service as tr;
+    use crate::server::AppResult;
+
+    /// Trash, then delete forever: what the plan-07 cascade tests check.
+    mod forever {
+        use super::*;
+        pub fn records(c: &mut Connection, t: &str, ids: Vec<String>) -> AppResult<()> {
+            let b = tr::trash_records(c, t, ids)?;
+            tr::purge_batch(c, &b.batch_id)
+        }
+        pub fn field(c: &mut Connection, id: &str) -> AppResult<()> {
+            let b = tr::trash_field(c, id)?;
+            tr::purge_batch(c, &b.batch_id)
+        }
+        pub fn table(c: &mut Connection, id: &str) -> AppResult<()> {
+            let b = tr::trash_table(c, id)?;
+            tr::purge_batch(c, &b.batch_id)
+        }
+        pub fn folder(c: &mut Connection, id: &str) -> AppResult<()> {
+            let b = tr::trash_folder(c, id)?;
+            tr::purge_batch(c, &b.batch_id)
+        }
+        pub fn base(c: &mut Connection, id: &str) -> AppResult<()> {
+            let b = tr::trash_base(c, id)?;
+            tr::purge_batch(c, &b.batch_id)
+        }
+        pub fn space(c: &mut Connection, id: &str) -> AppResult<()> {
+            let b = tr::trash_space(c, id)?;
+            tr::purge_batch(c, &b.batch_id)
+        }
+    }
+
     fn count(c: &Connection, sql: &str) -> i64 {
         c.query_row(sql, [], |r| r.get(0)).unwrap()
     }
@@ -1040,8 +1072,7 @@ mod deletes {
     fn deleting_records_removes_their_links() {
         let mut f = fx();
         assert_eq!(count(&f.c, "SELECT COUNT(*) FROM link_edge"), 6);
-        let gone = rs::delete_records(&mut f.c, &f.cos.id, vec![f.co[0].clone(), "recNope".into()]).unwrap();
-        assert_eq!(gone, [f.co[0].clone()]);
+        forever::records(&mut f.c, &f.cos.id, vec![f.co[0].clone(), "recNope".into()]).unwrap();
         // Both directions of Acme's two links are gone; Ann and Bob keep their rows, with no company.
         assert_eq!(count(&f.c, "SELECT COUNT(*) FROM link_edge"), 2);
         let rows = rs::list_records(&f.c, &f.people.id, 0, 10, None).unwrap();
@@ -1061,10 +1092,10 @@ mod deletes {
         view_service::set_hidden(&f.c, &view, &[extra.id.clone()], true).unwrap();
 
         // The summary counts what depends on it; the primary field is protected.
-        assert!(fs::delete_field(&mut f.c, &f.people.fields[0].id).is_err());
+        assert!(forever::field(&mut f.c, &f.people.fields[0].id).is_err());
         assert_eq!(purge::describe(&f.c, DeleteKind::Field, &f.company.id).unwrap().fields, 2);
 
-        fs::delete_field(&mut f.c, &extra.id).unwrap();
+        forever::field(&mut f.c, &extra.id).unwrap();
         let v = view_service::default_view(&f.c, &f.people.id).unwrap();
         assert!(v.filter.is_none() && v.sort.is_empty() && v.column_meta.is_empty());
         let cols: Vec<String> = f.c.prepare("SELECT name FROM pragma_table_info(?1)").unwrap()
@@ -1072,8 +1103,7 @@ mod deletes {
         assert!(!cols.iter().any(|c| c.contains(&extra.id)));
 
         // A two-way link takes its mirror and every edge with it.
-        let removed = fs::delete_field(&mut f.c, &f.company.id).unwrap();
-        assert_eq!(removed.len(), 2);
+        forever::field(&mut f.c, &f.company.id).unwrap();
         assert_eq!(count(&f.c, "SELECT COUNT(*) FROM link_edge"), 0);
         assert_eq!(ts::get_table(&f.c, &f.cos.id).unwrap().fields.len(), 1);
         let _ = &f.staff;
@@ -1084,7 +1114,7 @@ mod deletes {
         let mut f = fx();
         let rollup = fs::create_field(&mut f.c, &f.people.id, Some("N".into()), T::Lookup,
             Some(O::Lookup { link_field_id: f.company.id.clone(), lookup_field_id: f.cos.fields[0].id.clone() })).unwrap();
-        ts::delete_table(&mut f.c, &f.cos.id).unwrap();
+        forever::table(&mut f.c, &f.cos.id).unwrap();
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM sqlite_master WHERE name = 't_{}'", f.cos.id)), 0);
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM field WHERE table_id = '{}'", f.cos.id)), 0);
         assert_eq!(count(&f.c, "SELECT COUNT(*) FROM link_edge"), 0);
@@ -1102,9 +1132,9 @@ mod deletes {
         let (mut c, base) = setup();
         let folder = node_service::create_folder(&mut c, &base, None).unwrap();
         let t = ts::create_table(&mut c, &base, Some(&folder.id), None).unwrap();
-        assert!(node_service::delete_folder(&mut c, &folder.resource_id).is_err()); // not empty
-        ts::delete_table(&mut c, &t.id).unwrap();
-        node_service::delete_folder(&mut c, &folder.resource_id).unwrap();
+        assert!(forever::folder(&mut c, &folder.resource_id).is_err()); // not empty
+        forever::table(&mut c, &t.id).unwrap();
+        forever::folder(&mut c, &folder.resource_id).unwrap();
         assert_eq!(count(&c, "SELECT COUNT(*) FROM base_node_folder"), 0);
 
         let t2 = ts::create_table(&mut c, &base, None, None).unwrap();
@@ -1114,7 +1144,7 @@ mod deletes {
         assert_eq!(s.describe(), "This deletes 1 base, 1 table and 3 records.");
         let _ = t2;
         base_service::open_base(&mut c, &base).unwrap();
-        space_service::delete_space(&mut c, &space).unwrap();
+        forever::space(&mut c, &space).unwrap();
         for q in ["space", "base", "table_meta", "field", "view", "base_node", "last_visit", "link_edge"] {
             assert_eq!(count(&c, &format!("SELECT COUNT(*) FROM {q}")), 0, "{q}");
         }
@@ -1122,7 +1152,7 @@ mod deletes {
 
         let (mut c, base) = setup();
         ts::create_table(&mut c, &base, None, None).unwrap();
-        base_service::delete_base(&mut c, &base).unwrap();
+        forever::base(&mut c, &base).unwrap();
         assert_eq!(count(&c, "SELECT COUNT(*) FROM table_meta"), 0);
         assert_eq!(count(&c, "SELECT COUNT(*) FROM space"), 1);
     }
@@ -1192,5 +1222,194 @@ mod deletes {
         let empty = ts::duplicate_table(&mut f.c, &f.people.id, false).unwrap();
         assert_eq!(empty.name, "People copy 2");
         assert!(rs::list_records(&f.c, &empty.id, 0, 10, None).unwrap().is_empty());
+    }
+}
+
+mod trash {
+    use super::setup;
+    use crate::models::{CellValue as V, FieldOptions as O, FieldType as T, LinkRef, Relationship, TableDto, TrashKind};
+    use crate::server::services::{
+        base_service, field_service as fs, link_service, node_service, record_service as rs, space_service,
+        table_service as ts, trash_service as tr,
+    };
+    use rusqlite::Connection;
+
+    fn count(c: &Connection, sql: &str) -> i64 {
+        c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn links(ids: &[&String]) -> V {
+        V::Links(ids.iter().map(|i| LinkRef { id: (*i).clone(), title: String::new() }).collect())
+    }
+
+    /// Deals (D1, D2) -> Companies (Acme, Beta), D1 -> Acme, two-way.
+    struct Fx {
+        c: Connection,
+        base: String,
+        deals: TableDto,
+        cos: TableDto,
+        link: crate::models::FieldDto,
+        mirror: crate::models::FieldDto,
+        d: Vec<String>,
+        co: Vec<String>,
+    }
+
+    fn fx() -> Fx {
+        let (mut c, base) = setup();
+        let deals = ts::create_table(&mut c, &base, None, Some("Deals".into())).unwrap();
+        let cos = ts::create_table(&mut c, &base, None, Some("Companies".into())).unwrap();
+        let o = O::Link { foreign_table_id: cos.id.clone(), relationship: Relationship::ManyOne, symmetric_field_id: None, is_one_way: false, title_field_id: None };
+        let link = fs::create_field(&mut c, &deals.id, Some("Company".into()), T::Link, Some(o)).unwrap();
+        let cos = ts::get_table(&c, &cos.id).unwrap();
+        let mirror = cos.fields.iter().find(|f| f.field_type == T::Link).unwrap().clone();
+        let ids = |c: &Connection, t: &TableDto, names: [&str; 3]| {
+            let recs = rs::list_records(c, &t.id, 0, 10, None).unwrap();
+            for (r, n) in recs.iter().zip(names) {
+                rs::update_cell(c, &t.id, &r.id, &t.fields[0].id, V::Text(n.into())).unwrap();
+            }
+            recs.into_iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+        let d = ids(&c, &deals, ["D1", "D2", "D3"]);
+        let co = ids(&c, &cos, ["Acme", "Beta", "Gamma"]);
+        rs::update_cell(&c, &deals.id, &d[0], &link.id, links(&[&co[0]])).unwrap();
+        Fx { c, base, deals, cos, link, mirror, d, co }
+    }
+
+    fn names(c: &Connection, t: &TableDto) -> Vec<String> {
+        rs::list_records(c, &t.id, 0, 10, None).unwrap().iter().map(|r| r.cells[&t.fields[0].id].as_text().to_string()).collect()
+    }
+
+    #[test]
+    fn records_hide_and_come_back_together() {
+        let mut f = fx();
+        let t = tr::trash_records(&mut f.c, &f.cos.id, vec![f.co[0].clone(), f.co[1].clone()]).unwrap();
+        assert_eq!(t.message, "2 records deleted");
+        assert_eq!(names(&f.c, &f.cos), ["Gamma"]);
+        // Hidden everywhere: the link cell, the picker, the record count.
+        assert_eq!(rs::list_records(&f.c, &f.deals.id, 0, 10, None).unwrap()[0].cells[&f.link.id], V::Null);
+        assert_eq!(link_service::candidates(&f.c, &f.link.id, "", 0, 10).unwrap().len(), 1);
+        assert!(rs::update_cell(&f.c, &f.cos.id, &f.co[0], &f.cos.fields[0].id, V::Text("x".into())).is_err());
+        let item = &tr::list_trash(&f.c).unwrap()[0];
+        assert_eq!((item.kind, item.count, item.parent.as_str()), (TrashKind::Record, 2, "Companies"));
+
+        // Undo brings back both, with their links.
+        tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
+        assert_eq!(names(&f.c, &f.cos), ["Acme", "Beta", "Gamma"]);
+        assert_eq!(rs::list_records(&f.c, &f.deals.id, 0, 10, None).unwrap()[0].cells[&f.link.id].as_links()[0].title, "Acme");
+        assert!(tr::list_trash(&f.c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn fields_keep_their_data_in_the_trash() {
+        let mut f = fx();
+        let note = fs::create_field(&mut f.c, &f.cos.id, Some("Note".into()), T::SingleLineText, None).unwrap();
+        rs::update_cell(&f.c, &f.cos.id, &f.co[0], &note.id, V::Text("vip".into())).unwrap();
+        let t = tr::trash_field(&mut f.c, &note.id).unwrap();
+        assert!(ts::get_table(&f.c, &f.cos.id).unwrap().fields.iter().all(|x| x.id != note.id));
+        assert!(tr::trash_field(&mut f.c, &f.cos.fields[0].id).is_err()); // primary
+        tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
+        assert_eq!(rs::list_records(&f.c, &f.cos.id, 0, 10, None).unwrap()[0].cells[&note.id], V::Text("vip".into()));
+
+        // A two-way link goes with its mirror, and both return.
+        let t = tr::trash_field(&mut f.c, &f.link.id).unwrap();
+        assert!(ts::get_table(&f.c, &f.cos.id).unwrap().fields.iter().all(|x| x.id != f.mirror.id));
+        tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
+        assert_eq!(ts::get_table(&f.c, &f.cos.id).unwrap().fields.len(), 3);
+        assert_eq!(rs::list_records(&f.c, &f.cos.id, 0, 10, None).unwrap()[0].cells[&f.mirror.id].as_links()[0].title, "D1");
+
+        // Deleting forever drops the column.
+        let t = tr::trash_field(&mut f.c, &note.id).unwrap();
+        tr::purge_batch(&mut f.c, &t.batch_id).unwrap();
+        let cols: Vec<String> = f.c.prepare("SELECT name FROM pragma_table_info(?1)").unwrap()
+            .query_map([format!("t_{}", f.cos.id)], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert!(!cols.iter().any(|c| c.contains(&note.id)));
+    }
+
+    #[test]
+    fn tables_and_their_parents() {
+        let mut f = fx();
+        let t = tr::trash_table(&mut f.c, &f.cos.id).unwrap();
+        // The table, its sidebar node and the link fields pointing at it are hidden; Deals still lists.
+        let tree = node_service::tree(&f.c, &f.base).unwrap();
+        assert_eq!(tree.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["Deals"]);
+        assert!(ts::get_table(&f.c, &f.cos.id).is_err());
+        assert!(ts::get_table(&f.c, &f.deals.id).unwrap().fields.iter().all(|x| x.id != f.link.id));
+        assert_eq!(rs::list_records(&f.c, &f.deals.id, 0, 10, None).unwrap().len(), 3);
+        // A record or field of a trashed table can't be restored on its own... and the table can't while its base is gone.
+        let r = tr::trash_base(&mut f.c, &f.base).unwrap();
+        let err = tr::restore_batch(&mut f.c, &t.batch_id).unwrap_err().to_string();
+        assert!(err.contains("Restore the base"), "{err}");
+        tr::restore_batch(&mut f.c, &r.batch_id).unwrap();
+        tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
+        assert_eq!(ts::get_table(&f.c, &f.deals.id).unwrap().fields.len(), 2);
+        assert_eq!(rs::list_records(&f.c, &f.deals.id, 0, 10, None).unwrap()[0].cells[&f.link.id].as_links()[0].title, "Acme");
+        assert_eq!(node_service::tree(&f.c, &f.base).unwrap().len(), 2);
+
+        // Records of a table in the trash: restoring them needs the table first.
+        let rec = tr::trash_records(&mut f.c, &f.cos.id, vec![f.co[2].clone()]).unwrap();
+        let tbl = tr::trash_table(&mut f.c, &f.cos.id).unwrap();
+        assert!(tr::restore_batch(&mut f.c, &rec.batch_id).is_err());
+        tr::restore_batch(&mut f.c, &tbl.batch_id).unwrap();
+        tr::restore_batch(&mut f.c, &rec.batch_id).unwrap();
+        assert_eq!(names(&f.c, &f.cos).len(), 3);
+    }
+
+    #[test]
+    fn folders_bases_and_spaces() {
+        let (mut c, base) = setup();
+        let folder = node_service::create_folder(&mut c, &base, Some("Sales".into())).unwrap();
+        let t = tr::trash_folder(&mut c, &folder.resource_id).unwrap();
+        // The name is free again; restoring next to a new "Sales" renames the old one.
+        assert_eq!(node_service::tree(&c, &base).unwrap().len(), 0);
+        node_service::create_folder(&mut c, &base, Some("Sales".into())).unwrap();
+        tr::restore_batch(&mut c, &t.batch_id).unwrap();
+        let mut names: Vec<String> = node_service::tree(&c, &base).unwrap().into_iter().map(|n| n.name).collect();
+        names.sort();
+        assert_eq!(names, ["Sales", "Sales (restored)"]);
+
+        // A folder holding a live table can't be trashed; one holding only trashed tables can.
+        let f2 = node_service::create_folder(&mut c, &base, Some("Ops".into())).unwrap();
+        let tbl = ts::create_table(&mut c, &base, Some(&f2.id), None).unwrap();
+        assert!(tr::trash_folder(&mut c, &f2.resource_id).is_err());
+        let tt = tr::trash_table(&mut c, &tbl.id).unwrap();
+        let ft = tr::trash_folder(&mut c, &f2.resource_id).unwrap();
+        assert!(tr::restore_batch(&mut c, &tt.batch_id).unwrap_err().to_string().contains("folder"));
+        tr::restore_batch(&mut c, &ft.batch_id).unwrap();
+        tr::restore_batch(&mut c, &tt.batch_id).unwrap();
+
+        // A base and a space: hidden whole, restored whole, then gone for good.
+        let space = base_service::require_base(&c, &base).unwrap().space_id;
+        let sp = tr::trash_space(&mut c, &space).unwrap();
+        assert!(space_service::list_spaces(&c).unwrap().is_empty());
+        assert!(base_service::list_bases(&c, &space).is_err());
+        assert!(ts::get_table(&c, &tbl.id).is_err());
+        tr::restore_batch(&mut c, &sp.batch_id).unwrap();
+        assert_eq!(space_service::list_spaces(&c).unwrap().len(), 1);
+        assert!(ts::get_table(&c, &tbl.id).is_ok());
+        let b = tr::trash_base(&mut c, &base).unwrap();
+        assert!(base_service::list_bases(&c, &space).unwrap().is_empty());
+        tr::empty_trash(&mut c).unwrap();
+        let _ = b;
+        for q in ["base", "table_meta", "field", "view", "base_node", "base_node_folder", "trash_batch"] {
+            assert_eq!(count(&c, &format!("SELECT COUNT(*) FROM {q}")), 0, "{q}");
+        }
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 't\\_%' ESCAPE '\\'"), 0);
+    }
+
+    #[test]
+    fn old_trash_is_purged_and_old_databases_migrate() {
+        let mut f = fx();
+        let old = tr::trash_records(&mut f.c, &f.cos.id, vec![f.co[0].clone()]).unwrap();
+        let fresh = tr::trash_table(&mut f.c, &f.deals.id).unwrap();
+        f.c.execute("UPDATE trash_batch SET deleted_time = strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 days') WHERE id = ?1", [&old.batch_id]).unwrap();
+        tr::purge_expired(&mut f.c).unwrap();
+        let left: Vec<String> = tr::list_trash(&f.c).unwrap().into_iter().map(|i| i.id).collect();
+        assert_eq!(left, [fresh.batch_id.clone()]);
+        assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM \"t_{}\"", f.cos.id)), 2);
+
+        // A database from before the trash: record tables get the new columns.
+        f.c.execute_batch(&format!("ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_time; ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_batch; PRAGMA user_version = 5;", f.cos.id)).unwrap();
+        crate::server::db::migrate::run(&mut f.c).unwrap();
+        assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM pragma_table_info('t_{}') WHERE name = '__deleted_time'", f.cos.id)), 1);
     }
 }

@@ -35,3 +35,13 @@ html, body { margin: 0; height: 100%; background: transparent; color: #fff;
 .btn-group .icon-btn:hover { background: rgba(255,255,255,.1); }
 .btn-group .icon-btn.active { background: rgba(10,132,255,.16); }
 .icon-btn:disabled { opacity: .35; cursor: default; pointer-events: none; }
+
+/* Toast (components/toast.rs) */
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 200; display: flex; align-items: center; gap: 14px;
+  max-width: min(520px, 90vw); padding: 10px 12px 10px 16px; border-radius: 12px; background: #2c2c2e; color: #fff; font-size: 14px;
+  border: 1px solid rgba(255,255,255,.14); box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.toast-text { flex: 1; min-width: 0; }
+.toast-undo { border: 0; background: none; color: #4da3ff; font: inherit; font-weight: 600; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
+.toast-undo:hover { background: rgba(255,255,255,.1); }
+.toast-close { display: inline-flex; width: 22px; height: 22px; padding: 4px; border: 0; background: none; color: rgba(255,255,255,.6); cursor: pointer; border-radius: 6px; }
+.toast-close:hover { background: rgba(255,255,255,.1); color: #fff; }

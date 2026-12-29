@@ -20,3 +20,5 @@ pub const MAX_SORTS: usize = 10;
 pub const MAX_LONG_TEXT_CHARS: usize = 100_000;
 pub const MAX_CHOICES: usize = 100;
 pub const CHOICE_ID_PREFIX: &str = "cho";
+/// Items stay in the trash this long before they are deleted for good.
+pub const TRASH_RETENTION_DAYS: u32 = 30;

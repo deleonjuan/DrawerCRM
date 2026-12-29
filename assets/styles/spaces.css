@@ -92,3 +92,15 @@
 .sidebar-item .item-menu { visibility: hidden; }
 .sidebar-item:hover .item-menu { visibility: visible; }
 .sidebar-item .folder-add + .item-menu, .sidebar-item .sidebar-add + .item-menu { margin-left: 0; }
+
+/* Trash page */
+.trash-note { margin: 0 0 12px; color: rgba(255,255,255,.55); font-size: 13px; }
+.trash-tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+.trash-tab { height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid rgba(255,255,255,.14); background: none; color: rgba(255,255,255,.75); font: inherit; font-size: 13px; cursor: pointer; }
+.trash-tab:hover { background: rgba(255,255,255,.08); }
+.trash-tab.active { background: rgba(10,132,255,.2); border-color: rgba(10,132,255,.6); color: #fff; }
+.trash-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.trash-icon { display: inline-flex; width: 20px; height: 20px; flex: none; color: rgba(255,255,255,.6); }
+.trash-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.trash-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash-meta { font-size: 12px; color: rgba(255,255,255,.5); }

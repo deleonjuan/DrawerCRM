@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use dioxus::core::{current_scope_id, Runtime, ScopeId};
 use dioxus::prelude::*;
 
+use crate::components::toast::use_toasts;
 use crate::models::{CellValue, FieldDto, FilterGroup, RecordDto, SortItem, TableDto, ViewDto};
 use crate::modules::tables::constants::PAGE_SIZE;
 use crate::utils::save_queue::{use_save_queue, SaveQueue};
@@ -59,7 +60,11 @@ async fn load_table(table_id: String) -> Result<TableData, ServerFnError> {
 pub fn use_table(table_id: String) -> TableState {
     let mut data = use_signal(|| None);
     let mut error = use_signal(|| None);
-    let loaded = use_resource(move || load_table(table_id.clone()));
+    let toasts = use_toasts();
+    let loaded = use_resource(move || {
+        let _ = toasts.version(); // reload after an undo or a restore
+        load_table(table_id.clone())
+    });
     use_effect(move || match &*loaded.read() {
         Some(Ok(d)) => {
             data.set(Some(d.clone()));

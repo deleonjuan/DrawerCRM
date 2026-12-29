@@ -1,11 +1,11 @@
-//! Deleting for real, with the cascade (plan 07). Every function runs inside the caller's
-//! transaction. Plan 08 puts "trash" in front of these; they stay as "delete forever".
+//! Deleting for real, with the cascade: what "Delete forever" and the 30-day clean-up do to what is
+//! already in the trash (see `trash_service`). Every function runs inside the caller's transaction.
 use rusqlite::Connection;
 
-use super::{base_service, field_service, node_service, space_service, table_service, view_service};
+use super::{base_service, space_service, view_service};
 use crate::models::{DeleteKind, DeleteSummary, FieldType};
 use crate::server::repos::field_repo::{self, FieldRow};
-use crate::server::repos::{base_repo, folder_repo, link_repo, node_repo, record_repo, table_repo, view_repo, visit_repo};
+use crate::server::repos::{base_repo, folder_repo, link_repo, node_repo, record_repo, table_repo, trash_repo, view_repo, visit_repo};
 use crate::server::{AppError, AppResult};
 
 /// A field's row, its links, its column (not a system one: that belongs to the record table) and
@@ -24,39 +24,42 @@ pub fn purge_field(c: &Connection, f: &FieldRow, db_table: &str) -> AppResult<()
 /// The table, its fields, view, sidebar node and rows, and the link fields in other tables that
 /// point at it (fields that used those links are left flagged by the next `get_table`).
 pub fn purge_table(c: &Connection, table_id: &str) -> AppResult<()> {
-    let table = table_repo::get(c, table_id)?.ok_or(AppError::NotFound("table"))?;
-    for link in field_repo::links_to(c, table_id)? {
-        let other = table_repo::get(c, &link.dto.table_id)?.ok_or(AppError::NotFound("table"))?;
+    let table = table_repo::get_any(c, table_id)?.ok_or(AppError::NotFound("table"))?;
+    for link in field_repo::links_to(c, table_id, true)? {
+        let other = table_repo::get_any(c, &link.dto.table_id)?.ok_or(AppError::NotFound("table"))?;
         purge_field(c, &link, &other.db_table_name)?;
     }
-    for f in field_repo::list(c, table_id)? {
-        link_repo::delete_for_field(c, &f.dto.id)?;
-        field_repo::delete(c, &f.dto.id)?;
+    for id in field_repo::ids_any(c, table_id)? {
+        link_repo::delete_for_field(c, &id)?;
+        field_repo::delete(c, &id)?;
     }
     view_repo::delete_for_table(c, table_id)?;
     node_repo::delete_resource(c, node_repo::TABLE, table_id)?;
     record_repo::drop_table(c, &table.db_table_name)?;
     table_repo::delete(c, table_id)?;
+    trash_repo::delete_for_table(c, table_id)?;
     Ok(())
 }
 
 pub fn purge_base(c: &Connection, base_id: &str) -> AppResult<()> {
-    for (id, _) in table_repo::list_in_base(c, base_id)? {
+    for (id, _) in table_repo::list_in_base(c, base_id, true)? {
         purge_table(c, &id)?;
     }
     node_repo::delete_for_base(c, base_id)?;
     folder_repo::delete_for_base(c, base_id)?;
     visit_repo::delete(c, visit_repo::BASE, base_id)?;
     base_repo::delete(c, base_id)?;
+    trash_repo::delete_for_base(c, base_id)?;
     Ok(())
 }
 
 pub fn purge_space(c: &Connection, space_id: &str) -> AppResult<()> {
-    for id in base_repo::ids_in_space(c, space_id)? {
+    for id in base_repo::ids_in_space(c, space_id, true)? {
         purge_base(c, &id)?;
     }
     visit_repo::delete(c, visit_repo::SPACE, space_id)?;
     crate::server::repos::space_repo::delete(c, space_id)?;
+    trash_repo::delete_for_space(c, space_id)?;
     Ok(())
 }
 
@@ -70,7 +73,7 @@ fn table_counts(c: &Connection, table_id: &str, s: &mut DeleteSummary) -> AppRes
 
 fn base_counts(c: &Connection, base_id: &str, s: &mut DeleteSummary) -> AppResult<()> {
     s.bases += 1;
-    for (id, _) in table_repo::list_in_base(c, base_id)? {
+    for (id, _) in table_repo::list_in_base(c, base_id, false)? {
         table_counts(c, &id, s)?;
     }
     Ok(())
@@ -88,7 +91,7 @@ pub fn describe(c: &Connection, kind: DeleteKind, id: &str) -> AppResult<DeleteS
         }
         DeleteKind::Space => {
             space_service::require_space(c, id)?;
-            for b in base_repo::ids_in_space(c, id)? {
+            for b in base_repo::ids_in_space(c, id, false)? {
                 base_counts(c, &b, &mut s)?;
             }
         }
@@ -114,16 +117,5 @@ pub fn mirror_of(f: &FieldRow) -> Option<String> {
     match &f.dto.options {
         Some(crate::models::FieldOptions::Link { symmetric_field_id, .. }) if f.dto.field_type == FieldType::Link => symmetric_field_id.clone(),
         _ => None,
-    }
-}
-
-/// One entry point for the confirmation dialogs.
-pub fn delete(c: &mut Connection, kind: DeleteKind, id: &str) -> AppResult<()> {
-    match kind {
-        DeleteKind::Space => space_service::delete_space(c, id),
-        DeleteKind::Base => base_service::delete_base(c, id),
-        DeleteKind::Table => table_service::delete_table(c, id),
-        DeleteKind::Folder => node_service::delete_folder(c, id),
-        DeleteKind::Field => field_service::delete_field(c, id).map(|_| ()),
     }
 }

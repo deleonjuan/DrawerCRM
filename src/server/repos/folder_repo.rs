@@ -10,7 +10,7 @@ pub fn insert(c: &Connection, base_id: &str, name: &str) -> rusqlite::Result<Str
 
 /// Returns the folder's base id.
 pub fn base_of(c: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
-    c.query_row("SELECT base_id FROM base_node_folder WHERE id = ?1", [id], |r| r.get(0)).optional()
+    c.query_row("SELECT base_id FROM base_node_folder WHERE id = ?1 AND deleted_time IS NULL", [id], |r| r.get(0)).optional()
 }
 
 pub fn rename(c: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
@@ -22,7 +22,7 @@ pub fn rename(c: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
 
 pub fn name_taken(c: &Connection, base_id: &str, name: &str, except_id: Option<&str>) -> rusqlite::Result<bool> {
     c.query_row(
-        "SELECT 1 FROM base_node_folder WHERE base_id = ?1 AND name = ?2 AND id IS NOT ?3",
+        "SELECT 1 FROM base_node_folder WHERE base_id = ?1 AND name = ?2 AND id IS NOT ?3 AND deleted_time IS NULL",
         params![base_id, name, except_id],
         |_| Ok(()),
     )

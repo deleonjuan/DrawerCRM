@@ -11,6 +11,7 @@ pub mod node_service;
 mod order;
 pub mod record_service;
 pub mod table_service;
+pub mod trash_service;
 mod record_query;
 pub mod view_service;
 

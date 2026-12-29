@@ -66,7 +66,7 @@ pub fn resolve(c: &Connection, f: &FieldDto, fields: &[FieldRow], main_table: &s
     }
     let col = format!("f.{}", ident(&target.db_field_name));
     let from = format!(
-        "link_edge e JOIN {} f ON f.__id = e.to_record_id WHERE e.field_id = {} AND e.from_record_id = {}.__id",
+        "link_edge e JOIN {} f ON f.__id = e.to_record_id WHERE e.field_id = {} AND e.from_record_id = {}.__id AND f.__deleted_time IS NULL",
         ident(&t.table.db_table_name),
         lit(link_id),
         ident(main_table)

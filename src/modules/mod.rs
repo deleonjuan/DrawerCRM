@@ -4,3 +4,4 @@ pub mod layout;
 pub mod sidebar;
 pub mod spaces;
 pub mod tables;
+pub mod trash;

@@ -2,6 +2,7 @@ use dioxus::core::{current_scope_id, Runtime, ScopeId};
 use dioxus::prelude::*;
 use dioxus::router::Navigator;
 
+use crate::components::toast::use_toasts;
 use crate::models::{NodeDto, NodeKind};
 use crate::modules::sidebar::queries::{create_folder, get_node_tree, move_node, rename_folder};
 use crate::modules::tables::queries::{create_table, duplicate_table, rename_table};
@@ -33,7 +34,11 @@ pub struct NodeTree {
 /// For the base `base_id`. The base layout is keyed by base id, so another base gets a new tree.
 pub fn provide_node_tree(base_id: String) -> NodeTree {
     let base_id = use_signal(|| base_id);
-    let tree = use_resource(move || async move { get_node_tree(base_id()).await });
+    let toasts = use_toasts();
+    let tree = use_resource(move || {
+        let _ = toasts.version(); // reload after an undo or a restore
+        async move { get_node_tree(base_id()).await }
+    });
     use_context_provider(|| NodeTree {
         base_id,
         tree,

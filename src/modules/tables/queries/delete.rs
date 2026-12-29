@@ -1,7 +1,7 @@
 //! Delete and duplicate (plan 07).
 use dioxus::prelude::*;
 
-use crate::models::{DeleteKind, DeleteSummary, FieldDto, RecordDto, TableDto};
+use crate::models::{DeleteKind, DeleteSummary, FieldDto, RecordDto, TableDto, Trashed};
 
 /// What deleting would remove (for the confirmation text).
 #[get("/api/delete-summary?kind&id")]
@@ -9,16 +9,16 @@ pub async fn describe_delete(kind: DeleteKind, id: String) -> Result<DeleteSumma
     crate::server::db::run(move |c| crate::server::services::purge::describe(c, kind, &id)).await
 }
 
-/// Space, base, table, folder (empty) or field, with everything that goes with it.
+/// Moves a space, base, table, folder (empty) or field, with everything inside it, to the trash.
 #[post("/api/delete")]
-pub async fn delete_item(kind: DeleteKind, id: String) -> Result<(), ServerFnError> {
-    crate::server::db::run(move |c| crate::server::services::purge::delete(c, kind, &id)).await
+pub async fn delete_item(kind: DeleteKind, id: String) -> Result<Trashed, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::trash_service::trash(c, kind, &id)).await
 }
 
-/// Returns the ids deleted.
+/// Moves records to the trash; the batch id restores them together.
 #[post("/api/table/{table_id}/record/delete")]
-pub async fn delete_records(table_id: String, ids: Vec<String>) -> Result<Vec<String>, ServerFnError> {
-    crate::server::db::run(move |c| crate::server::services::record_service::delete_records(c, &table_id, ids)).await
+pub async fn delete_records(table_id: String, ids: Vec<String>) -> Result<Trashed, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::trash_service::trash_records(c, &table_id, ids)).await
 }
 
 #[post("/api/table/{table_id}/record/duplicate")]
