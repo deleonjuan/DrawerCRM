@@ -17,7 +17,7 @@ use crate::modules::tables::constants::{ADD_COL_PX, FIELD_COL_PX, INDEX_COL_PX};
 use super::column_header::provide_header_drag;
 use super::group_header::GroupHeaderRow;
 use crate::modules::tables::helpers::groups::GridRow;
-use crate::modules::tables::helpers::grid_width_px;
+use crate::modules::tables::helpers::{effective_frozen, frozen_class, frozen_lefts, frozen_style, grid_width_px};
 use crate::modules::tables::hooks::use_table_state;
 
 /// Spreadsheet grid in Teable's style: fixed-width columns, sticky header, the row number and the
@@ -31,6 +31,9 @@ pub fn Grid() -> Element {
     let drawer = use_drawer();
     let toasts = use_toasts();
     let mut pending_paste = use_signal(|| None::<PastePlan>);
+    // Scrolled sideways (the last frozen column then casts a shadow), and the grid's visible width.
+    let mut scrolled = use_signal(|| false);
+    let mut view_w = use_signal(|| 0.0f64);
     // Pasting: the page reports the clipboard text when the grid itself has the focus (a paste into
     // an input or a header field is left to that input), and Rust works out where it goes.
     use_hook(move || {
@@ -83,6 +86,17 @@ pub fn Grid() -> Element {
     let widths: Vec<u32> =
         fields.iter().map(|f| data.view.column_meta.get(&f.id).and_then(|m| m.width).unwrap_or(FIELD_COL_PX)).collect();
     let width = grid_width_px(&widths);
+    // Frozen columns: the wanted count, fewer if they would take most of the window.
+    let opts = data.view.options;
+    let frozen = effective_frozen(&widths, opts.frozen_count as usize, view_w());
+    let lefts = frozen_lefts(&widths, frozen);
+    let frozen_w = INDEX_COL_PX + widths.iter().take(frozen).sum::<u32>();
+    let wrap = if opts.row_height.lines() > 1 { "wrap" } else { "nowrap" };
+    let table_style = format!(
+        "width: {width}px; --tg-row-h: {}px; --tg-lines: {}; --tg-wrap: {wrap}",
+        opts.row_height.px(),
+        opts.row_height.lines()
+    );
 
     // Keys act on the active cell while the grid itself (not an editor or a header input) has the focus.
     let on_keydown = move |e: Event<KeyboardData>| {
@@ -182,11 +196,26 @@ pub fn Grid() -> Element {
     rsx! {
         TableWrapper {
             id: "tg-scroll",
-            class: "tg-scroll",
+            class: if scrolled() { "tg-scroll is-scrolled" } else { "tg-scroll" },
+            // The keyboard's scrolling keeps the active cell clear of the frozen columns.
+            style: "scroll-padding-left: {frozen_w}px",
+            onscroll: move |e: Event<ScrollData>| {
+                let past = e.data().scroll_left() > 0.0;
+                if past != scrolled() {
+                    scrolled.set(past);
+                }
+            },
             onkeydown: on_keydown,
             onmounted: move |e: MountedEvent| {
                 let mut c = cursor;
                 c.focus.set(Some(e.data()));
+                // Measured once: it keeps the frozen columns from filling a narrow window.
+                let el = e.data();
+                spawn(async move {
+                    if let Ok(r) = el.get_client_rect().await {
+                        view_w.set(r.size.width);
+                    }
+                });
             },
             onfocus: move |_| {
                 let mut c = cursor;
@@ -200,7 +229,7 @@ pub fn Grid() -> Element {
                     c.active.set(None);
                 }
             },
-            Table { class: "tg", style: "width: {width}px",
+            Table { class: "tg", style: "{table_style}",
                 colgroup {
                     col { style: "width: {INDEX_COL_PX}px" }
                     for (field, w) in fields.iter().zip(widths.iter()) {
@@ -224,8 +253,8 @@ pub fn Grid() -> Element {
                                 },
                             }
                         }
-                        for field in fields.iter().cloned() {
-                            ColumnHeader { key: "{field.id}", field }
+                        for (j, field) in fields.iter().cloned().enumerate() {
+                            ColumnHeader { key: "{field.id}", field, frozen: frozen_class(j, &lefts), style: frozen_style(j, &lefts) }
                         }
                         TableHead { class: "tg-add-col", AddColumn { table_id: table_id.clone() } }
                     }
@@ -277,7 +306,8 @@ pub fn Grid() -> Element {
                             for (j, field) in fields.iter().cloned().enumerate() {
                                 TableCell {
                                     key: "{field.id}",
-                                    class: if field.is_primary { "tg-cell tg-primary tg-frozen" } else { "tg-cell" },
+                                    class: "tg-cell{frozen_class(j, &lefts)}",
+                                    style: frozen_style(j, &lefts),
                                     CellFrame {
                                         table_id: table_id.clone(),
                                         record_id: record.id.clone(),
@@ -293,7 +323,7 @@ pub fn Grid() -> Element {
                             },
                         }
                     }
-                    AddRow { table_id, columns: fields.len() }
+                    AddRow { table_id, columns: fields.len(), lefts: lefts.clone() }
                 }
             }
         }

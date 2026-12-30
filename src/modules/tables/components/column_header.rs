@@ -27,12 +27,12 @@ pub fn provide_header_drag() {
 /// Column header: type glyph + name (double-click to rename), a menu (chevron or right click),
 /// drag to reorder and a handle on the right edge to resize. Long names are cut with "…".
 #[component]
-pub fn ColumnHeader(field: FieldDto) -> Element {
+pub fn ColumnHeader(field: FieldDto, #[props(default)] frozen: String, style: Option<String>) -> Element {
     let state = use_table_state();
     let drag = use_context::<HeaderDrag>();
     let mut menu_open = use_signal(|| false);
     let id = field.id.clone();
-    let mut class = String::from(if field.is_primary { "tg-col tg-primary tg-frozen" } else { "tg-col" });
+    let mut class = format!("tg-col{frozen}");
     if menu_open() {
         class.push_str(" tg-col-open");
     }
@@ -77,7 +77,7 @@ pub fn ColumnHeader(field: FieldDto) -> Element {
 
     let (own, drop_id) = (field.id.clone(), field.id.clone());
     rsx! {
-        TableHead { class,
+        TableHead { class, style,
           div {
             class: "tg-col-inner",
             title: "{field.name}",
@@ -246,6 +246,20 @@ fn ColumnMenu(
     };
 
     let ft = field.field_type;
+    // Freezing: this column and those before it stay put when the grid scrolls sideways.
+    let (pos, frozen) = state
+        .data
+        .peek()
+        .as_ref()
+        .map(|d| (d.visible_fields().iter().position(|f| f.id == field.id).unwrap_or(0), d.view.options.frozen_count as usize))
+        .unwrap_or((0, 1));
+    let options = state.data.peek().as_ref().map(|d| d.view.options).unwrap_or_default();
+    // "Unfreeze" on the last frozen column; "Freeze up to this field" on any other that can be.
+    let freeze_to = if pos + 1 == frozen {
+        (frozen > 1).then_some((1u8, "Unfreeze columns"))
+    } else {
+        (pos < crate::models::MAX_FROZEN as usize).then_some((pos as u8 + 1, "Freeze up to this field"))
+    };
     rsx! {
         ul { class: "tb-list",
             li {
@@ -302,6 +316,25 @@ fn ColumnMenu(
                 button { class: "tb-option", onclick: sort(SortOrder::Desc),
                     span { class: "tb-btn-icon", icons::ArrowDown { class: "icon-svg".to_string() } }
                     "Sort {SortOrder::Desc.label(ft)}"
+                }
+            }
+            if let Some((count, label)) = freeze_to {
+                li {
+                    button {
+                        class: "tb-option",
+                        onclick: move |_| {
+                            on_done.call(());
+                            state.set_options(crate::models::ViewOptions { frozen_count: count, ..options });
+                        },
+                        span { class: "tb-btn-icon",
+                            if count == 1 {
+                                icons::PinOff { class: "icon-svg".to_string() }
+                            } else {
+                                icons::Pin { class: "icon-svg".to_string() }
+                            }
+                        }
+                        "{label}"
+                    }
                 }
             }
             if !field.is_primary {

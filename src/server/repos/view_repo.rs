@@ -7,7 +7,7 @@ use crate::models::ViewDto;
 use crate::server::constants::{DEFAULT_VIEW_NAME, VIEW_TYPE_GRID};
 use crate::server::ids::{new_id, VIEW};
 
-const COLS: &str = r#"id, table_id, name, filter, sort, column_meta, "group""#;
+const COLS: &str = r#"id, table_id, name, filter, sort, column_meta, "group", options"#;
 
 fn json<T: DeserializeOwned + Default>(r: &Row, i: usize) -> rusqlite::Result<T> {
     let raw: Option<String> = r.get(i)?;
@@ -30,6 +30,7 @@ fn from_row(r: &Row) -> rusqlite::Result<ViewDto> {
         sort: json(r, 4)?,
         column_meta: json(r, 5)?,
         group: json(r, 6)?,
+        options: json(r, 7)?,
     })
 }
 
@@ -60,19 +61,21 @@ pub fn insert_default(c: &Connection, table_id: &str) -> rusqlite::Result<ViewDt
         sort: Vec::new(),
         column_meta: Default::default(),
         group: Vec::new(),
+        options: Default::default(),
     })
 }
 
 /// Writes filter, sort, group and column_meta together (the service changes one and passes the rest).
 pub fn save(c: &Connection, view: &ViewDto) -> rusqlite::Result<usize> {
     c.execute(
-        r#"UPDATE view SET filter = ?1, sort = ?2, column_meta = ?3, "group" = ?4,
-                last_modified_time = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?5"#,
+        r#"UPDATE view SET filter = ?1, sort = ?2, column_meta = ?3, "group" = ?4, options = ?5,
+                last_modified_time = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?6"#,
         params![
             view.filter.as_ref().map(to_json),
             (!view.sort.is_empty()).then(|| to_json(&view.sort)),
             to_json(&view.column_meta),
             (!view.group.is_empty()).then(|| to_json(&view.group)),
+            to_json(&view.options),
             view.id
         ],
     )

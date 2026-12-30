@@ -4,12 +4,12 @@ use dioxus::core::{current_scope_id, Runtime, ScopeId};
 use dioxus::prelude::*;
 
 use crate::components::toast::use_toasts;
-use crate::models::{CellValue, FieldDto, FilterGroup, GroupItem, RecordDto, SortItem, TableDto, ViewDto};
+use crate::models::{CellValue, FieldDto, FilterGroup, GroupItem, RecordDto, SortItem, TableDto, ViewDto, ViewOptions};
 use crate::modules::tables::helpers::groups::{all_group_keys, build_rows, GridRow};
 use crate::modules::tables::constants::PAGE_SIZE;
 use crate::utils::save_queue::{use_save_queue, SaveQueue};
 use crate::modules::tables::queries::{
-    get_table, get_view, list_records, set_column_width, set_fields_hidden, set_view_filter, set_view_group, set_view_sort,
+    get_table, get_view, list_records, set_column_width, set_fields_hidden, set_view_filter, set_view_group, set_view_options, set_view_sort,
 };
 
 #[derive(Clone, PartialEq)]
@@ -58,6 +58,7 @@ pub struct TableState {
     filter_saves: SaveQueue<Option<FilterGroup>>,
     sort_saves: SaveQueue<Vec<SortItem>>,
     group_saves: SaveQueue<Vec<GroupItem>>,
+    options_saves: SaveQueue<ViewOptions>,
     /// Keys of the collapsed groups (not saved).
     pub collapsed: Signal<HashSet<String>>,
     /// Last column resized wins (resizes are one at a time, at mouse-up).
@@ -102,9 +103,10 @@ pub fn use_table(table_id: String) -> TableState {
     let sort_saves = use_save_queue();
     let width_saves = use_save_queue();
     let group_saves = use_save_queue();
+    let options_saves = use_save_queue();
     let collapsed = use_signal(HashSet::new);
     let owner = current_scope_id();
-    use_context_provider(|| TableState { data, expanded, undo, redo, error, selected, search, reload_seq, filter_saves, sort_saves, group_saves, collapsed, width_saves, owner })
+    use_context_provider(|| TableState { data, expanded, undo, redo, error, selected, search, reload_seq, filter_saves, sort_saves, group_saves, options_saves, collapsed, width_saves, owner })
 }
 
 /// Two handles are the same table's state when they share its data (lets it be a component prop).
@@ -197,6 +199,20 @@ impl TableState {
         self.group_saves.save(group, move |g| {
             let view_id = view_id.clone();
             async move { self.apply_view(set_view_group(view_id, g).await, true).await }
+        });
+    }
+
+    /// Save the row height and frozen columns (queued: the newest wins). Nothing to reload.
+    pub fn set_options(self, options: ViewOptions) {
+        let Some(view_id) = self.view_id() else { return };
+        // Show it at once; the saved view replaces it.
+        let mut data = self.data;
+        if let Some(d) = data.write().as_mut() {
+            d.view.options = options;
+        }
+        self.options_saves.save(options, move |o| {
+            let view_id = view_id.clone();
+            async move { self.apply_view(set_view_options(view_id, o).await, false).await }
         });
     }
 

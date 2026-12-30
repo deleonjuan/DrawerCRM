@@ -1408,7 +1408,7 @@ mod trash {
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM \"t_{}\"", f.cos.id)), 2);
 
         // A database from before the trash: record tables get the new columns.
-        f.c.execute_batch(&format!("ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_time; ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_batch; ALTER TABLE view DROP COLUMN \"group\"; PRAGMA user_version = 5;", f.cos.id)).unwrap();
+        f.c.execute_batch(&format!("ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_time; ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_batch; ALTER TABLE view DROP COLUMN \"group\"; ALTER TABLE view DROP COLUMN options; PRAGMA user_version = 5;", f.cos.id)).unwrap();
         crate::server::db::migrate::run(&mut f.c).unwrap();
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM pragma_table_info('t_{}') WHERE name = '__deleted_time'", f.cos.id)), 1);
     }
@@ -1630,5 +1630,31 @@ mod group_by {
         let before = rs::list_records(&c, &t.id, 0, 20, None).unwrap().len();
         assert!(rs::create_record_with(&mut c, &t.id, vec![(n.id.clone(), V::Text("x".into()))]).is_err());
         assert_eq!(rs::list_records(&c, &t.id, 0, 20, None).unwrap().len(), before);
+    }
+}
+
+mod view_options {
+    use super::setup;
+    use crate::models::{RowHeight, ViewOptions};
+    use crate::server::services::{table_service as ts, view_service};
+
+    #[test]
+    fn defaults_round_trip_and_clamp() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let view = view_service::default_view(&c, &t.id).unwrap();
+        // A view that never had options: short rows, only the primary field frozen.
+        assert_eq!(view.options, ViewOptions { row_height: RowHeight::Short, frozen_count: 1 });
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Tall, frozen_count: 3 }).unwrap();
+        assert_eq!((v.options.row_height, v.options.frozen_count), (RowHeight::Tall, 3));
+        assert_eq!(view_service::default_view(&c, &t.id).unwrap().options, v.options); // saved
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Short, frozen_count: 0 }).unwrap();
+        assert_eq!(v.options.frozen_count, 1);
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::ExtraTall, frozen_count: 99 }).unwrap();
+        assert_eq!(v.options.frozen_count, crate::models::MAX_FROZEN);
+        // Saving a filter or sort leaves them alone.
+        view_service::set_sort(&c, &view.id, vec![]).unwrap();
+        assert_eq!(view_service::default_view(&c, &t.id).unwrap().options.row_height, RowHeight::ExtraTall);
+        assert_eq!(RowHeight::ALL.map(RowHeight::px), [36, 56, 84, 108]);
     }
 }

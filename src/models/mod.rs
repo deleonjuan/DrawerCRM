@@ -17,4 +17,4 @@ pub use node::{NodeDto, NodeKind};
 pub use record::{CellChange, CellEdit, CellValue, LinkRef, PasteResult, RecordDetailDto, RecordDto};
 pub use space::SpaceDto;
 pub use table::{TableDto, TableRef};
-pub use view::{Conjunction, FilterCondition, FilterGroup, FilterItem, FilterOperator, GroupItem, SortItem, MAX_GROUP_LEVELS, SortOrder, ViewDto};
+pub use view::{Conjunction, FilterCondition, FilterGroup, FilterItem, FilterOperator, GroupItem, SortItem, MAX_FROZEN, MAX_GROUP_LEVELS, RowHeight, ViewOptions, SortOrder, ViewDto};

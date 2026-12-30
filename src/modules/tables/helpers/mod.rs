@@ -3,4 +3,4 @@ pub mod filter_tree;
 pub mod groups;
 pub mod tsv;
 
-pub use fields::{field_type_glyph, field_type_label, grid_width_px};
+pub use fields::{effective_frozen, field_type_glyph, field_type_label, frozen_class, frozen_lefts, frozen_style, grid_width_px};

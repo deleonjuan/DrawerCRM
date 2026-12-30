@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::models::{FilterGroup, GroupItem, SortItem, ViewDto};
+use crate::models::{FilterGroup, GroupItem, SortItem, ViewDto, ViewOptions};
 
 #[get("/api/table/{table_id}/view")]
 pub async fn get_view(table_id: String) -> Result<ViewDto, ServerFnError> {
@@ -32,4 +32,10 @@ pub async fn set_column_width(view_id: String, field_id: String, width: u32) -> 
 #[put("/api/view/{view_id}/group")]
 pub async fn set_view_group(view_id: String, group: Vec<GroupItem>) -> Result<ViewDto, ServerFnError> {
     crate::server::db::run(move |c| crate::server::services::view_service::set_group(c, &view_id, group)).await
+}
+
+/// Row height and frozen columns.
+#[put("/api/view/{view_id}/options")]
+pub async fn set_view_options(view_id: String, options: ViewOptions) -> Result<ViewDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::set_options(c, &view_id, options)).await
 }

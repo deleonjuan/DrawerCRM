@@ -7,6 +7,8 @@ use tw_merge::tw_merge;
 pub fn TableWrapper(
     #[props(into, optional)] class: Option<String>,
     #[props(into, optional)] id: Option<String>,
+    #[props(into, optional)] style: Option<String>,
+    #[props(optional)] onscroll: Option<EventHandler<ScrollEvent>>,
     // Local change: the grid makes its scroll area focusable and handles keys there.
     #[props(optional)] onkeydown: Option<EventHandler<KeyboardEvent>>,
     #[props(optional)] onmounted: Option<EventHandler<MountedEvent>>,
@@ -19,7 +21,13 @@ pub fn TableWrapper(
         div {
             "data-name": "TableWrapper",
             id: id.as_deref(),
+            style: style.as_deref(),
             class: "{merged}",
+            onscroll: move |e| {
+                if let Some(h) = &onscroll {
+                    h.call(e);
+                }
+            },
             tabindex: if onkeydown.is_some() { "0" },
             onkeydown: move |e| {
                 if let Some(h) = &onkeydown {
@@ -91,16 +99,26 @@ pub fn TableRow(
 }
 
 #[component]
-pub fn TableHead(#[props(into, optional)] class: Option<String>, children: Element) -> Element {
+pub fn TableHead(
+    #[props(into, optional)] class: Option<String>,
+    // Local change: a frozen column sets its own `left`.
+    #[props(into, optional)] style: Option<String>,
+    children: Element,
+) -> Element {
     let merged = tw_merge!(
         "h-10 px-2 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         class.as_deref().unwrap_or("")
     );
-    rsx! { th { class: "{merged}", {children} } }
+    rsx! { th { class: "{merged}", style: style.as_deref(), {children} } }
 }
 
 #[component]
-pub fn TableCell(#[props(into, optional)] class: Option<String>, children: Element) -> Element {
+pub fn TableCell(
+    #[props(into, optional)] class: Option<String>,
+    // Local change: a frozen column sets its own `left`.
+    #[props(into, optional)] style: Option<String>,
+    children: Element,
+) -> Element {
     // TODO(css-parity): leptos source has a malformed second selector here,
     // `&:has([role=checkbox])]:pl-3` is missing its leading `[`, so Tailwind emits
     // nothing for it. Kept byte-for-byte identical to leptos so both sites render
@@ -110,7 +128,7 @@ pub fn TableCell(#[props(into, optional)] class: Option<String>, children: Eleme
         "p-4 align-middle [&:has([role=checkbox])]:pr-0  &:has([role=checkbox])]:pl-3",
         class.as_deref().unwrap_or("")
     );
-    rsx! { td { class: "{merged}", {children} } }
+    rsx! { td { class: "{merged}", style: style.as_deref(), {children} } }
 }
 
 #[component]

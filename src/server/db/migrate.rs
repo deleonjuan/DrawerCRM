@@ -17,6 +17,7 @@ const MIGRATIONS: &[Step] = &[
     Step::Sql(include_str!("migrations/0005_trash.sql")),
     Step::Code(trash_columns_on_record_tables),
     Step::Sql(include_str!("migrations/0006_view_group.sql")),
+    Step::Sql(include_str!("migrations/0007_view_options.sql")),
 ];
 
 /// Every record table gets the columns trash needs (new ones are created with them).

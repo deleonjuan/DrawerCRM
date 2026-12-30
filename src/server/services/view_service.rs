@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use super::require_table;
-use crate::models::{FieldDto, FilterGroup, FilterItem, FilterOperator, GroupItem, SortItem, ViewDto, MAX_COLUMN_PX, MIN_COLUMN_PX};
+use crate::models::{FieldDto, FilterGroup, FilterItem, FilterOperator, GroupItem, SortItem, ViewDto, ViewOptions, MAX_FROZEN, MAX_COLUMN_PX, MIN_COLUMN_PX};
 use crate::server::constants::{MAX_FILTER_CONDITIONS, MAX_FILTER_DEPTH, MAX_GROUPS, MAX_SORTS, MAX_TEXT_CHARS};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::view_repo;
@@ -67,6 +67,16 @@ pub fn set_filter(c: &Connection, view_id: &str, filter: Option<FilterGroup>) ->
         }
         None => None,
     };
+    view_repo::save(c, &view)?;
+    Ok(view)
+}
+
+/// Row height and frozen columns. The frozen count is kept within 1..=`MAX_FROZEN`: it counts the
+/// shown fields from the left, so nothing needs cleaning when a field goes.
+pub fn set_options(c: &Connection, view_id: &str, mut options: ViewOptions) -> AppResult<ViewDto> {
+    let (mut view, _) = require_view(c, view_id)?;
+    options.frozen_count = options.frozen_count.clamp(1, MAX_FROZEN);
+    view.options = options;
     view_repo::save(c, &view)?;
     Ok(view)
 }

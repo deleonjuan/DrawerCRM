@@ -5,6 +5,7 @@ use super::filter_menu::FilterMenu;
 use super::group_menu::GroupMenu;
 use super::hide_fields_menu::HideFieldsMenu;
 use super::sort_menu::SortMenu;
+use super::row_height_menu::RowHeightMenu;
 use super::selection_bar::SelectionBar;
 use super::table_search::TableSearch;
 use super::undo_bar::UndoBar;
@@ -26,6 +27,7 @@ pub fn TableHeaderActions() -> Element {
             FilterMenu {}
             GroupMenu {}
             SortMenu {}
+            RowHeightMenu {}
         }
         SelectionBar { table_id }
         TableSearch {}

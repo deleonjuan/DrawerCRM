@@ -330,6 +330,67 @@ pub struct SortItem {
     pub order: SortOrder,
 }
 
+/// How tall the grid's rows are (Teable's four).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RowHeight {
+    #[default]
+    Short,
+    Medium,
+    Tall,
+    ExtraTall,
+}
+
+impl RowHeight {
+    pub const ALL: [RowHeight; 4] = [RowHeight::Short, RowHeight::Medium, RowHeight::Tall, RowHeight::ExtraTall];
+
+    pub fn px(self) -> u32 {
+        match self {
+            RowHeight::Short => 36,
+            RowHeight::Medium => 56,
+            RowHeight::Tall => 84,
+            RowHeight::ExtraTall => 108,
+        }
+    }
+
+    /// Lines of text a cell shows before it is cut.
+    pub fn lines(self) -> u32 {
+        match self {
+            RowHeight::Short => 1,
+            RowHeight::Medium => 2,
+            RowHeight::Tall => 3,
+            RowHeight::ExtraTall => 4,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RowHeight::Short => "Short",
+            RowHeight::Medium => "Medium",
+            RowHeight::Tall => "Tall",
+            RowHeight::ExtraTall => "Extra tall",
+        }
+    }
+}
+
+/// Most columns a view can freeze (the row number and the primary field are always frozen).
+pub const MAX_FROZEN: u8 = 5;
+
+/// View-level settings that aren't filter, sort or group (later ones: Kanban stack field…).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewOptions {
+    pub row_height: RowHeight,
+    /// How many of the shown fields stay in place when the grid scrolls sideways (1 = the primary).
+    pub frozen_count: u8,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        ViewOptions { row_height: RowHeight::Short, frozen_count: 1 }
+    }
+}
+
 /// Most fields a view can group by.
 pub const MAX_GROUP_LEVELS: usize = 3;
 
@@ -356,6 +417,8 @@ pub struct ViewDto {
     /// Up to `MAX_GROUPS` fields, outermost first; empty = no grouping.
     #[serde(default)]
     pub group: Vec<GroupItem>,
+    #[serde(default)]
+    pub options: ViewOptions,
     /// Keyed by field id.
     pub column_meta: HashMap<String, ColumnMeta>,
 }
