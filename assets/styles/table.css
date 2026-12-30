@@ -218,3 +218,4 @@
 .kb-empty h2 { color: #fff; font-size: 18px; margin: 0 0 8px; }
 .kb-empty-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
 .tb-empty { color: rgba(255,255,255,.5); cursor: default; }
+.grid-cell-overdue { color: #ff8a80; }

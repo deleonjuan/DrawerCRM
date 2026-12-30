@@ -1667,7 +1667,7 @@ mod many_views {
     use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, view_service as vs};
 
     fn names(c: &rusqlite::Connection, t: &str, v: &str, f: &str) -> Vec<String> {
-        rs::list_records_in(c, t, v, 0, 50, None).unwrap().iter().map(|r| r.cells[f].as_text().to_string()).collect()
+        rs::list_records_in(c, t, v, 0, 50, None, "").unwrap().iter().map(|r| r.cells[f].as_text().to_string()).collect()
     }
 
     #[test]
@@ -1720,7 +1720,7 @@ mod many_views {
         assert_eq!(names(&c, &t.id, &only_b, &name), ["bob"]);
         // A view of another table is refused.
         let other = ts::create_table(&mut c, &base, None, None).unwrap();
-        assert!(rs::list_records_in(&c, &other.id, &only_b, 0, 10, None).is_err());
+        assert!(rs::list_records_in(&c, &other.id, &only_b, 0, 10, None, "").is_err());
 
         assert_eq!(vs::last_view(&c, &t.id).unwrap().id, all); // nothing visited: the first
         vs::visit_view(&c, &only_b).unwrap();
@@ -1797,5 +1797,60 @@ mod kanban {
         vs::set_options(&c, &board.id, ViewOptions { stack_field_id: Some(again.id.clone()), ..Default::default() }).unwrap();
         trash_service::trash_field(&mut c, &again.id).unwrap();
         assert_eq!(vs::get_view(&c, &board.id).unwrap().options.stack_field_id, None);
+    }
+}
+
+mod relative_dates {
+    use super::setup;
+    use crate::models::{CellValue as V, Conjunction, FieldType, FilterCondition, FilterGroup, FilterItem, FilterOperator as Op};
+    use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, view_service as vs};
+
+    // 2024-03-13 is a Wednesday: its week runs 03-11 to 03-17.
+    const TODAY: &str = "2024-03-13";
+
+    #[test]
+    fn operators_follow_the_given_today() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let f = fs::create_field(&mut c, &t.id, None, FieldType::Date, None).unwrap();
+        let view = vs::default_view(&c, &t.id).unwrap().id;
+        let dates = ["2024-03-06", "2024-03-10", "2024-03-11", "2024-03-13T23:30", "2024-03-17", "2024-03-18", "2024-03-31", "2024-04-01"];
+        while rs::list_records(&c, &t.id, 0, 50, None).unwrap().len() < dates.len() + 1 {
+            rs::create_record(&mut c, &t.id).unwrap();
+        }
+        let ids: Vec<String> = rs::list_records(&c, &t.id, 0, 50, None).unwrap().into_iter().map(|r| r.id).collect();
+        for (id, d) in ids.iter().zip(dates) {
+            rs::update_cell(&c, &t.id, id, &f.id, V::Date(d.into())).unwrap(); // the last row stays empty
+        }
+        let found = |c: &rusqlite::Connection, op: Op, v: Option<&str>, today: &str| -> Vec<String> {
+            let cond = FilterCondition { field_id: f.id.clone(), operator: op, value: v.map(Into::into) };
+            vs::set_filter(c, &view, Some(FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] })).unwrap();
+            let mut got: Vec<String> = rs::list_records_in(c, &t.id, &view, 0, 50, None, today)
+                .unwrap()
+                .iter()
+                .map(|r| match &r.cells[&f.id] { V::Date(d) => d.clone(), _ => "-".into() })
+                .collect();
+            got.sort();
+            got
+        };
+        assert_eq!(found(&c, Op::IsToday, None, TODAY), ["2024-03-13T23:30"]); // the time of day doesn't matter
+        assert_eq!(found(&c, Op::IsBeforeToday, None, TODAY), ["2024-03-06", "2024-03-10", "2024-03-11"]); // empty is not overdue
+        assert_eq!(found(&c, Op::IsAfterToday, None, TODAY), ["2024-03-17", "2024-03-18", "2024-03-31", "2024-04-01"]);
+        assert_eq!(found(&c, Op::IsWithinDays, Some("5"), TODAY), ["2024-03-13T23:30", "2024-03-17", "2024-03-18"]);
+        assert_eq!(found(&c, Op::IsInLastDays, Some("3"), TODAY), ["2024-03-10", "2024-03-11", "2024-03-13T23:30"]);
+        assert_eq!(found(&c, Op::IsThisWeek, None, TODAY), ["2024-03-11", "2024-03-13T23:30", "2024-03-17"]);
+        assert_eq!(found(&c, Op::IsThisMonth, None, TODAY).len(), 7);
+        // The same data tomorrow: yesterday's "today" is now overdue; a Sunday's week ends that day.
+        assert_eq!(found(&c, Op::IsBeforeToday, None, "2024-03-14").len(), 4);
+        assert_eq!(found(&c, Op::IsThisWeek, None, "2024-03-17"), ["2024-03-11", "2024-03-13T23:30", "2024-03-17"]);
+        assert_eq!(found(&c, Op::IsThisMonth, None, "2024-04-20"), ["2024-04-01"]);
+        // Unfinished conditions filter nothing: no today, or no number of days.
+        assert_eq!(found(&c, Op::IsToday, None, "").len(), 9);
+        assert_eq!(found(&c, Op::IsWithinDays, Some("x"), TODAY).len(), 9);
+        assert!(rs::list_records_in(&c, &t.id, &view, 0, 10, None, "yesterday").is_err());
+        // Only date fields offer them.
+        assert!(Op::for_type(FieldType::Date).contains(&Op::IsThisWeek));
+        assert!(!Op::for_type(FieldType::SingleLineText).contains(&Op::IsToday));
+        assert!(!Op::IsToday.needs_value() && Op::IsWithinDays.needs_value() && Op::IsWithinDays.takes_days());
     }
 }

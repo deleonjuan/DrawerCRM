@@ -33,7 +33,8 @@ pub fn AddFieldForm(
         Some(FieldOptions::Currency { symbol, .. }) => symbol.clone(),
         _ => "$".to_string(),
     });
-    let mut include_time = use_signal(|| matches!(&o, Some(FieldOptions::Date { include_time: true })));
+    let mut include_time = use_signal(|| matches!(&o, Some(FieldOptions::Date { include_time: true, .. })));
+    let mut overdue = use_signal(|| matches!(&o, Some(FieldOptions::Date { highlight_overdue: true, .. })));
     let mut max = use_signal(|| match &o {
         Some(FieldOptions::Rating { max }) => *max,
         _ => 5u8,
@@ -108,7 +109,7 @@ pub fn AddFieldForm(
         let options = if locked { None } else { match t {
             FieldType::Number => Some(FieldOptions::Number { precision: precision(), percent: percent() }),
             FieldType::Currency => Some(FieldOptions::Currency { symbol: symbol(), precision: precision() }),
-            FieldType::Date => Some(FieldOptions::Date { include_time: include_time() }),
+            FieldType::Date => Some(FieldOptions::Date { include_time: include_time(), highlight_overdue: overdue() }),
             FieldType::Rating => Some(FieldOptions::Rating { max: max() }),
             FieldType::SingleSelect | FieldType::MultipleSelect => Some(FieldOptions::Select {
                 choices: choices(),
@@ -307,6 +308,10 @@ pub fn AddFieldForm(
                 label { class: "af-check",
                     input { r#type: "checkbox", checked: include_time(), onchange: move |e| include_time.set(e.checked()) }
                     "Include time"
+                }
+                label { class: "af-check",
+                    input { r#type: "checkbox", checked: overdue(), onchange: move |e| overdue.set(e.checked()) }
+                    "Show past dates in red"
                 }
             }
             if ft() == FieldType::Rating {

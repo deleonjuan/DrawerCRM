@@ -175,7 +175,12 @@ pub enum FieldOptions {
     /// `percent` only appends "%" to the raw value.
     Number { precision: u8, percent: bool },
     Currency { symbol: String, precision: u8 },
-    Date { include_time: bool },
+    /// `highlight_overdue` shows dates before today in red.
+    Date {
+        include_time: bool,
+        #[serde(default)]
+        highlight_overdue: bool,
+    },
     Select { choices: Vec<Choice> },
     Rating { max: u8 },
     /// `symmetric_field_id` is set by the server (the mirror field in the foreign table).
@@ -311,7 +316,7 @@ impl FieldOptions {
         match t {
             FieldType::Number => Some(Self::Number { precision: 0, percent: false }),
             FieldType::Currency => Some(Self::Currency { symbol: "$".into(), precision: 2 }),
-            FieldType::Date => Some(Self::Date { include_time: false }),
+            FieldType::Date => Some(Self::Date { include_time: false, highlight_overdue: false }),
             FieldType::SingleSelect | FieldType::MultipleSelect => Some(Self::Select { choices: vec![] }),
             FieldType::Rating => Some(Self::Rating { max: 5 }),
             _ => None,
@@ -350,7 +355,11 @@ impl FieldDto {
     }
 
     pub fn include_time(&self) -> bool {
-        matches!(self.options, Some(FieldOptions::Date { include_time: true }))
+        matches!(self.options, Some(FieldOptions::Date { include_time: true, .. }))
+    }
+
+    pub fn highlight_overdue(&self) -> bool {
+        matches!(self.options, Some(FieldOptions::Date { highlight_overdue: true, .. }))
     }
 
     pub fn rating_max(&self) -> u8 {

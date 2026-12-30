@@ -7,6 +7,7 @@ use crate::components::toast::use_toasts;
 use crate::models::{CellValue, FieldDto, FilterGroup, GroupItem, RecordDto, SortItem, TableDto, ViewDto, ViewOptions};
 use crate::modules::tables::helpers::groups::{all_group_keys, build_rows, GridRow};
 use crate::modules::tables::constants::PAGE_SIZE;
+use crate::utils::today::today;
 use crate::utils::save_queue::{use_save_queue, SaveQueue};
 use crate::modules::tables::queries::{
     get_last_view, get_table, get_view, list_records, set_column_width, set_fields_hidden, set_view_filter, set_view_group, set_view_options, set_view_sort,
@@ -75,7 +76,7 @@ async fn load_table(table_id: String, view_id: Option<String>) -> Result<TableDa
         Some(v) => get_view(v).await?,
         None => get_last_view(table_id.clone()).await?,
     };
-    let records = list_records(table_id, view.id.clone(), 0, PAGE_SIZE, None).await?;
+    let records = list_records(table_id, view.id.clone(), 0, PAGE_SIZE, None, today().await).await?;
     Ok(TableData { table, view, records })
 }
 
@@ -161,7 +162,7 @@ impl TableState {
         let seq = *self.reload_seq.peek() + 1;
         self.reload_seq.set(seq);
         let q = self.search.peek().trim().to_string();
-        let result = list_records(table_id, view_id, 0, PAGE_SIZE, (!q.is_empty()).then_some(q)).await;
+        let result = list_records(table_id, view_id, 0, PAGE_SIZE, (!q.is_empty()).then_some(q), today().await).await;
         if *self.reload_seq.peek() != seq {
             return; // a newer reload started while this one ran
         }

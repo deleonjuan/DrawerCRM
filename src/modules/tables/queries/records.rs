@@ -3,16 +3,17 @@ use dioxus::prelude::*;
 use crate::models::{CellChange, CellEdit, CellValue, LinkRef, PasteResult, RecordDetailDto, RecordDto};
 
 /// Rows as the view shows them; `search` narrows to rows where a visible column contains it.
-#[get("/api/table/{table_id}/view/{view_id}/record?offset&limit&search")]
+#[get("/api/table/{table_id}/view/{view_id}/record?offset&limit&search&today")]
 pub async fn list_records(
     table_id: String,
     view_id: String,
     offset: u32,
     limit: u32,
     search: Option<String>,
+    today: String,
 ) -> Result<Vec<RecordDto>, ServerFnError> {
     crate::server::db::run(move |c| {
-        crate::server::services::record_service::list_records_in(c, &table_id, &view_id, offset, limit, search.as_deref())
+        crate::server::services::record_service::list_records_in(c, &table_id, &view_id, offset, limit, search.as_deref(), &today)
     })
     .await
 }

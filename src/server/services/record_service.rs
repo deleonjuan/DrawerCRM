@@ -14,10 +14,11 @@ use crate::server::{validate, AppError, AppResult};
 /// Rows of the table as its first view shows them (filtered, sorted), narrowed by `search`.
 pub fn list_records(c: &Connection, table_id: &str, offset: u32, limit: u32, search: Option<&str>) -> AppResult<Vec<RecordDto>> {
     let view = view_service::default_view(c, table_id)?;
-    list_records_in(c, table_id, &view.id, offset, limit, search)
+    list_records_in(c, table_id, &view.id, offset, limit, search, "")
 }
 
 /// Rows of the table as that view shows them (its filter, sort and group), narrowed by `search`.
+/// `today` is the user's local `YYYY-MM-DD`, for "is today" and the like; empty skips those.
 pub fn list_records_in(
     c: &Connection,
     table_id: &str,
@@ -25,7 +26,11 @@ pub fn list_records_in(
     offset: u32,
     limit: u32,
     search: Option<&str>,
+    today: &str,
 ) -> AppResult<Vec<RecordDto>> {
+    if !today.is_empty() && (today.len() != 10 || validate::iso_date(today).is_err()) {
+        return Err(AppError::Invalid("Today isn't a valid date".into()));
+    }
     let t = require_table(c, table_id)?;
     let fields = field_repo::list(c, table_id)?;
     let view = view_service::view_of_table(c, table_id, view_id)?;
@@ -33,7 +38,7 @@ pub fn list_records_in(
         return Err(AppError::Invalid("Search text is too long".into()));
     }
     let ctx = record_query::QueryCtx::load(c, &fields, &t.db_table_name)?;
-    let q = record_query::build(&view, &fields, search, &t.db_table_name, &ctx);
+    let q = record_query::build(&view, &fields, search, &t.db_table_name, &ctx, today);
     let exprs: HashMap<String, String> = ctx.computed.iter().map(|(id, x)| (id.clone(), x.sql.clone())).collect();
     let mut records = record_repo::list(
         c,
