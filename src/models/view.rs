@@ -60,6 +60,14 @@ pub enum FilterOperator {
     HasAnyOf,
     HasAllOf,
     HasNoneOf,
+    // Relative to the user's today (sent with every list call).
+    IsToday,
+    IsBeforeToday,
+    IsAfterToday,
+    IsWithinDays,
+    IsInLastDays,
+    IsThisWeek,
+    IsThisMonth,
 }
 
 impl FilterOperator {
@@ -85,6 +93,13 @@ impl FilterOperator {
         FilterOperator::HasAnyOf,
         FilterOperator::HasAllOf,
         FilterOperator::HasNoneOf,
+        FilterOperator::IsToday,
+        FilterOperator::IsBeforeToday,
+        FilterOperator::IsAfterToday,
+        FilterOperator::IsWithinDays,
+        FilterOperator::IsInLastDays,
+        FilterOperator::IsThisWeek,
+        FilterOperator::IsThisMonth,
     ];
     const TEXT: &'static [FilterOperator] = &[
         FilterOperator::Is,
@@ -110,6 +125,13 @@ impl FilterOperator {
         FilterOperator::IsAfter,
         FilterOperator::IsOnOrBefore,
         FilterOperator::IsOnOrAfter,
+        FilterOperator::IsToday,
+        FilterOperator::IsBeforeToday,
+        FilterOperator::IsAfterToday,
+        FilterOperator::IsWithinDays,
+        FilterOperator::IsInLastDays,
+        FilterOperator::IsThisWeek,
+        FilterOperator::IsThisMonth,
         FilterOperator::IsEmpty,
         FilterOperator::IsNotEmpty,
     ];
@@ -176,6 +198,13 @@ impl FilterOperator {
             FilterOperator::HasAnyOf => "has any of",
             FilterOperator::HasAllOf => "has all of",
             FilterOperator::HasNoneOf => "has none of",
+            FilterOperator::IsToday => "is today",
+            FilterOperator::IsBeforeToday => "is overdue (before today)",
+            FilterOperator::IsAfterToday => "is after today",
+            FilterOperator::IsWithinDays => "is within the next … days",
+            FilterOperator::IsInLastDays => "is within the last … days",
+            FilterOperator::IsThisWeek => "is this week",
+            FilterOperator::IsThisMonth => "is this month",
         }
     }
 
@@ -202,6 +231,13 @@ impl FilterOperator {
             FilterOperator::HasAnyOf => "hasAnyOf",
             FilterOperator::HasAllOf => "hasAllOf",
             FilterOperator::HasNoneOf => "hasNoneOf",
+            FilterOperator::IsToday => "isToday",
+            FilterOperator::IsBeforeToday => "isBeforeToday",
+            FilterOperator::IsAfterToday => "isAfterToday",
+            FilterOperator::IsWithinDays => "isWithinDays",
+            FilterOperator::IsInLastDays => "isInLastDays",
+            FilterOperator::IsThisWeek => "isThisWeek",
+            FilterOperator::IsThisMonth => "isThisMonth",
         }
     }
 
@@ -212,8 +248,21 @@ impl FilterOperator {
     pub fn needs_value(self) -> bool {
         !matches!(
             self,
-            FilterOperator::IsEmpty | FilterOperator::IsNotEmpty | FilterOperator::IsChecked | FilterOperator::IsNotChecked
+            FilterOperator::IsEmpty
+                | FilterOperator::IsNotEmpty
+                | FilterOperator::IsChecked
+                | FilterOperator::IsNotChecked
+                | FilterOperator::IsToday
+                | FilterOperator::IsBeforeToday
+                | FilterOperator::IsAfterToday
+                | FilterOperator::IsThisWeek
+                | FilterOperator::IsThisMonth
         )
+    }
+
+    /// The value is a number of days.
+    pub fn takes_days(self) -> bool {
+        matches!(self, FilterOperator::IsWithinDays | FilterOperator::IsInLastDays)
     }
 
     /// Value is a comma-separated list of choice ids.

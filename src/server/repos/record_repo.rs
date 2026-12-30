@@ -314,3 +314,20 @@ pub fn id_by_title(c: &Connection, table: &str, column: &str, title: &str) -> ru
     )
     .optional()
 }
+
+/// `(choice id, records using it)` for a select column, live records only, most used first. A
+/// multi select stores a JSON array, so its ids are counted through `json_each`.
+pub fn choice_counts(c: &Connection, table: &str, column: &str, multi: bool) -> rusqlite::Result<Vec<(String, i64)>> {
+    let (t, col) = (ident(table), ident(column));
+    let sql = if multi {
+        format!(
+            "SELECT j.value, COUNT(*) FROM {t}, json_each({t}.{col}) j
+             WHERE {t}.__deleted_time IS NULL AND json_valid({t}.{col}) GROUP BY j.value ORDER BY 2 DESC"
+        )
+    } else {
+        format!("SELECT {col}, COUNT(*) FROM {t} WHERE __deleted_time IS NULL AND {col} IS NOT NULL GROUP BY {col} ORDER BY 2 DESC")
+    };
+    let mut st = c.prepare(&sql)?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+    rows
+}

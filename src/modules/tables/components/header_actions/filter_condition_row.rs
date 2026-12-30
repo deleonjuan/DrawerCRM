@@ -168,7 +168,8 @@ pub fn FilterConditionRow(path: Vec<usize>, index: usize, condition: FilterCondi
                 } else if field_type.is_some_and(|t| t.is_numeric() || t == FieldType::Rollup || t.is_date()) {
                     input {
                         class: "tb-input tb-grow",
-                        r#type: if field_type.is_some_and(|t| t.is_date()) { "date" } else { "number" },
+                        r#type: if field_type.is_some_and(|t| t.is_date()) && !condition.operator.takes_days() { "date" } else { "number" },
+                        min: if condition.operator.takes_days() { "0" },
                         step: "any",
                         aria_label: "Value",
                         value: "{value}",

@@ -2,7 +2,7 @@ use rusqlite::types::Value;
 use rusqlite::Connection;
 
 use super::{order, require_table};
-use crate::models::{CellValue, Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
+use crate::models::{CellValue, Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, CHOICE_COLORS, choice_color, MAX_PRECISION, MAX_RATING};
 use crate::server::repos::table_repo;
 use crate::server::constants::{CHOICE_ID_PREFIX, DEFAULT_FIELD_PREFIX, MAX_CHOICES, MAX_NAME_CHARS};
 use crate::server::ids::new_id;
@@ -68,10 +68,13 @@ pub(super) fn clean_options(field_type: FieldType, options: Option<FieldOptions>
                 if ch.id.is_empty() {
                     ch.id = new_id(CHOICE_ID_PREFIX);
                 }
-                // Ids and colors end up in SQL text and CSS class names.
+                // Ids end up in SQL text, colours in CSS class names.
                 let safe = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if !safe(&ch.id) || !safe(&ch.color) || !seen.insert(ch.id.clone()) {
+                if !safe(&ch.id) || !seen.insert(ch.id.clone()) {
                     return Err(AppError::Invalid("Choices need unique ids".into()));
+                }
+                if !CHOICE_COLORS.contains(&ch.color.as_str()) {
+                    return Err(AppError::Invalid(format!("\"{}\" isn't one of the choice colours", ch.color)));
                 }
             }
             FieldOptions::Select { choices }
@@ -114,6 +117,46 @@ pub fn create_field(
     let row = add_field(&tx, table_id, &table.db_table_name, &name, field_type, options, false)?;
     tx.commit()?;
     Ok(row.dto)
+}
+
+/// Appends a choice for each of `names` the select doesn't have yet (names match ignoring case),
+/// with the next default colours. Cell data is untouched. Returns how many were added.
+pub(super) fn append_choices(c: &Connection, f: &FieldRow, names: &[&str]) -> AppResult<usize> {
+    if !f.dto.field_type.is_select() {
+        return Err(AppError::Invalid("Only select fields have choices".into()));
+    }
+    let mut choices = f.dto.choices().to_vec();
+    let known = choices.len();
+    for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        if !choices.iter().any(|ch| ch.name.eq_ignore_ascii_case(name)) {
+            choices.push(Choice { id: String::new(), name: name.to_string(), color: choice_color(choices.len()) });
+        }
+    }
+    let added = choices.len() - known;
+    if added > 0 {
+        let opts = clean_options(f.dto.field_type, Some(FieldOptions::Select { choices }))?;
+        field_repo::update_def(c, &f.dto.id, &f.dto.name, f.dto.field_type, opts.as_ref())?;
+    }
+    Ok(added)
+}
+
+/// New choices from a cell ("Create \"VIP\""), without the full field edit.
+pub fn add_choices(c: &Connection, field_id: &str, names: Vec<String>) -> AppResult<FieldDto> {
+    let f = field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    append_choices(c, &f, &names)?;
+    Ok(field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?.dto)
+}
+
+/// How many live records use each choice: `(choice id, count)`, most used first.
+pub fn choice_usage(c: &Connection, field_id: &str) -> AppResult<Vec<(String, i64)>> {
+    let f = field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?;
+    if !f.dto.field_type.is_select() {
+        return Err(AppError::Invalid("Only select fields have choices".into()));
+    }
+    let t = require_table(c, &f.dto.table_id)?;
+    let multi = f.dto.field_type == FieldType::MultipleSelect;
+    Ok(record_repo::choice_counts(c, &t.db_table_name, &f.db_field_name, multi)?)
 }
 
 /// Metadata only: the physical column keeps its name, so no DDL runs.
@@ -267,7 +310,7 @@ fn plan(c: &Connection, field_id: &str, name: Option<&str>, new_type: Option<Fie
                 }
             }
         }
-        let choices = names.into_iter().enumerate().map(|(i, name)| Choice { id: String::new(), name, color: CHOICE_COLORS[i % CHOICE_COLORS.len()].into() }).collect();
+        let choices = names.into_iter().enumerate().map(|(i, name)| Choice { id: String::new(), name, color: choice_color(i) }).collect();
         new.options = clean_options(new_type, Some(FieldOptions::Select { choices }))?;
     }
     let (mut rows, mut lost) = (Vec::with_capacity(cells.len()), Vec::new());

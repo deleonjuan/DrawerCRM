@@ -1,10 +1,14 @@
 use dioxus::prelude::*;
 
 use crate::components::button::{Button, ButtonVariant};
-use crate::models::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
+use crate::components::popover::Popover;
+use crate::models::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, choice_color, CHOICE_COLORS, MAX_PRECISION, MAX_RATING};
 use crate::modules::layout::use_drawer;
 use crate::modules::tables::helpers::{field_type_glyph, field_type_label};
-use crate::modules::tables::queries::{create_field, get_table, list_base_tables, preview_field_change, update_field};
+use crate::modules::tables::queries::{choice_usage, create_field, get_table, list_base_tables, preview_field_change, update_field};
+
+/// Value of the "Tags" entry in the type list (not a field type of its own).
+const TAGS_PRESET: &str = "tags";
 
 /// Body of the field drawer: name, type and that type's options. Save creates the column, or with
 /// `edit` changes that field (`on_created` gets the saved field either way). Changing the type
@@ -33,7 +37,8 @@ pub fn AddFieldForm(
         Some(FieldOptions::Currency { symbol, .. }) => symbol.clone(),
         _ => "$".to_string(),
     });
-    let mut include_time = use_signal(|| matches!(&o, Some(FieldOptions::Date { include_time: true })));
+    let mut include_time = use_signal(|| matches!(&o, Some(FieldOptions::Date { include_time: true, .. })));
+    let mut overdue = use_signal(|| matches!(&o, Some(FieldOptions::Date { highlight_overdue: true, .. })));
     let mut max = use_signal(|| match &o {
         Some(FieldOptions::Rating { max }) => *max,
         _ => 5u8,
@@ -42,6 +47,22 @@ pub fn AddFieldForm(
         Some(FieldOptions::Select { choices }) => choices.clone(),
         _ => Vec::<Choice>::new(),
     });
+    // "Tags" in the type list: a multiple select with a ready name.
+    let mut tags_preset = use_signal(|| false);
+    // Which choice row has its colour palette open.
+    let mut color_for = use_signal(|| None::<usize>);
+    // Records using each existing choice (editing a select only).
+    let usage_field = edit.as_ref().filter(|f| f.field_type.is_select()).map(|f| f.id.clone());
+    let usage = use_resource(move || {
+        let id = usage_field.clone();
+        async move {
+            match id {
+                Some(id) => choice_usage(id).await.unwrap_or_default(),
+                None => Vec::new(),
+            }
+        }
+    });
+    let used = move |choice_id: &str| usage.read().as_ref().and_then(|u| u.iter().find(|(id, _)| id == choice_id).map(|(_, n)| *n));
     let mut pending = use_signal(|| None::<FieldChangePreview>);
     let original_type = edit.as_ref().map(|f| f.field_type);
     let editing = edit.is_some();
@@ -108,7 +129,7 @@ pub fn AddFieldForm(
         let options = if locked { None } else { match t {
             FieldType::Number => Some(FieldOptions::Number { precision: precision(), percent: percent() }),
             FieldType::Currency => Some(FieldOptions::Currency { symbol: symbol(), precision: precision() }),
-            FieldType::Date => Some(FieldOptions::Date { include_time: include_time() }),
+            FieldType::Date => Some(FieldOptions::Date { include_time: include_time(), highlight_overdue: overdue() }),
             FieldType::Rating => Some(FieldOptions::Rating { max: max() }),
             FieldType::SingleSelect | FieldType::MultipleSelect => Some(FieldOptions::Select {
                 choices: choices(),
@@ -202,7 +223,13 @@ pub fn AddFieldForm(
                 class: "tb-select",
                 aria_label: "Type",
                 onchange: move |e| {
-                    if let Some(t) = FieldType::parse(&e.value()) {
+                    let v = e.value();
+                    tags_preset.set(v == TAGS_PRESET);
+                    if v == TAGS_PRESET && name.peek().trim().is_empty() {
+                        name.set("Tags".into());
+                    }
+                    let parsed = if v == TAGS_PRESET { Some(FieldType::MultipleSelect) } else { FieldType::parse(&v) };
+                    if let Some(t) = parsed {
                         pending.set(None);
                         ft.set(t);
                         precision.set(if matches!(t, FieldType::Currency | FieldType::Rollup) { 2 } else { 0 });
@@ -213,12 +240,15 @@ pub fn AddFieldForm(
                     option {
                         key: "{t.as_str()}",
                         value: t.as_str(),
-                        selected: t == ft(),
+                        selected: t == ft() && !tags_preset(),
                         disabled: t.is_computed() && link_fields.is_empty(),
                         "{field_type_glyph(t)}  {field_type_label(t)}"
                         if t.is_computed() && link_fields.is_empty() {
                             " (add a link field first)"
                         }
+                    }
+                    if t == FieldType::MultipleSelect && !editing {
+                        option { key: "{TAGS_PRESET}", value: TAGS_PRESET, selected: tags_preset(), "{field_type_glyph(t)}  Tags" }
                     }
                 }
             }
@@ -308,6 +338,10 @@ pub fn AddFieldForm(
                     input { r#type: "checkbox", checked: include_time(), onchange: move |e| include_time.set(e.checked()) }
                     "Include time"
                 }
+                label { class: "af-check",
+                    input { r#type: "checkbox", checked: overdue(), onchange: move |e| overdue.set(e.checked()) }
+                    "Show past dates in red"
+                }
             }
             if ft() == FieldType::Rating {
                 label { class: "af-label", "Maximum" }
@@ -360,12 +394,53 @@ pub fn AddFieldForm(
                 }
                 for (i, c) in choices().into_iter().enumerate() {
                     div { key: "{i}", class: "tb-condition",
-                        span { class: "tg-chip tg-chip-{c.color}", "●" }
+                        Popover {
+                            open: color_for() == Some(i),
+                            on_close: move |_| color_for.set(None),
+                            class: "af-palette",
+                            trigger: rsx! {
+                                button {
+                                    class: "af-swatch tg-chip-{c.color}",
+                                    aria_label: "Colour of {c.name}",
+                                    title: "Colour",
+                                    onclick: move |_| color_for.set(if color_for() == Some(i) { None } else { Some(i) }),
+                                }
+                            },
+                            for color in CHOICE_COLORS {
+                                button {
+                                    key: "{color}",
+                                    class: if color == c.color { "af-swatch tg-chip-{color} is-current" } else { "af-swatch tg-chip-{color}" },
+                                    aria_label: "{color}",
+                                    title: "{color}",
+                                    onclick: move |_| {
+                                        choices.write()[i].color = color.to_string();
+                                        color_for.set(None);
+                                    },
+                                }
+                            }
+                        }
                         input {
                             class: "tb-input tb-grow",
                             placeholder: "Choice name",
                             value: "{c.name}",
                             oninput: move |e| choices.write()[i].name = e.value(),
+                        }
+                        if let Some(n) = used(&c.id) {
+                            span { class: "af-usage", title: "Records using it", "{n}" }
+                        }
+                        button {
+                            class: "tb-icon-btn",
+                            aria_label: "Move up",
+                            disabled: i == 0,
+                            onclick: move |_| choices.write().swap(i - 1, i),
+                            icons::ArrowUp { class: "tb-svg".to_string() }
+                        }
+                        button {
+                            class: "tb-icon-btn",
+                            aria_label: "Move down",
+                            disabled: i + 1 == choices.read().len(),
+                            onclick: move |_| choices.write().swap(i, i + 1),
+                            icons::ArrowDown { class: "tb-svg".to_string() }
                         }
                         button {
                             class: "tb-icon-btn",
@@ -380,7 +455,7 @@ pub fn AddFieldForm(
                 Button {
                     variant: ButtonVariant::Outline,
                     onclick: move |_| {
-                        let color = CHOICE_COLORS[choices.read().len() % CHOICE_COLORS.len()].to_string();
+                        let color = choice_color(choices.read().len());
                         choices.write().push(Choice { id: String::new(), name: String::new(), color });
                     },
                     "Add choice"

@@ -472,6 +472,53 @@ mod field_types {
     }
 
     #[test]
+    fn add_choices_appends_without_touching_data() {
+        let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "green".into() };
+        let (mut c, t, _, f, r) = table_with(FieldType::MultipleSelect, Some(FieldOptions::Select { choices: vec![ch("Hot")] }));
+        let hot = f.choices()[0].id.clone();
+        set(&c, &t, &r, &f, vec![V::Select(vec![hot.clone()])]);
+
+        // "hot" is already there (case is ignored), blanks are dropped, the rest get ids and colours.
+        let f2 = field_service::add_choices(&c, &f.id, vec!["VIP".into(), "hot".into(), " ".into(), "Partner".into()]).unwrap();
+        let names: Vec<&str> = f2.choices().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Hot", "VIP", "Partner"]);
+        assert_eq!(f2.choices()[0].id, hot);
+        assert!(f2.choices().iter().all(|c| !c.id.is_empty() && crate::models::CHOICE_COLORS.contains(&c.color.as_str())));
+        assert_eq!(col(&c, &t, &f2)[0], V::Select(vec![hot.clone()]));
+
+        // Not a select; a colour outside the palette.
+        let text = field_service::create_field(&mut c, &t, None, FieldType::SingleLineText, None).unwrap();
+        assert!(field_service::add_choices(&c, &text.id, vec!["x".into()]).is_err());
+        let bad = Some(FieldOptions::Select { choices: vec![Choice { id: String::new(), name: "x".into(), color: "url(evil)".into() }] });
+        assert!(field_service::create_field(&mut c, &t, None, FieldType::SingleSelect, bad).is_err());
+    }
+
+    #[test]
+    fn choice_usage_counts_live_records() {
+        let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "blue".into() };
+        let opts = Some(FieldOptions::Select { choices: vec![ch("A"), ch("B"), ch("C")] });
+
+        let (mut c, t, _, f, r) = table_with(FieldType::MultipleSelect, opts.clone());
+        let id: Vec<String> = f.choices().iter().map(|c| c.id.clone()).collect();
+        let s = |ix: &[usize]| V::Select(ix.iter().map(|&i| id[i].clone()).collect());
+        set(&c, &t, &r, &f, vec![s(&[0, 1]), s(&[1]), s(&[1, 2])]);
+        let mut usage = field_service::choice_usage(&c, &f.id).unwrap();
+        usage.sort();
+        let want = |v: &[(usize, i64)]| v.iter().map(|&(i, n)| (id[i].clone(), n)).collect::<Vec<_>>();
+        assert_eq!(usage, { let mut w = want(&[(0, 1), (1, 3), (2, 1)]); w.sort(); w });
+        // A record in the trash doesn't count.
+        crate::server::services::trash_service::trash_records(&mut c, &t, vec![r[2].clone()]).unwrap();
+        let mut usage = field_service::choice_usage(&c, &f.id).unwrap();
+        usage.sort();
+        assert_eq!(usage, { let mut w = want(&[(0, 1), (1, 2)]); w.sort(); w });
+
+        let (c, t, _, f, r) = table_with(FieldType::SingleSelect, opts);
+        let id: Vec<String> = f.choices().iter().map(|c| c.id.clone()).collect();
+        set(&c, &t, &r, &f, vec![V::Select(vec![id[0].clone()]), V::Select(vec![id[0].clone()]), V::Null]);
+        assert_eq!(field_service::choice_usage(&c, &f.id).unwrap(), [(id[0].clone(), 2)]);
+    }
+
+    #[test]
     fn selects() {
         let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "green".into() };
         let opts = Some(FieldOptions::Select { choices: vec![ch("A"), ch("B"), ch("C")] });
@@ -1667,7 +1714,7 @@ mod many_views {
     use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, view_service as vs};
 
     fn names(c: &rusqlite::Connection, t: &str, v: &str, f: &str) -> Vec<String> {
-        rs::list_records_in(c, t, v, 0, 50, None).unwrap().iter().map(|r| r.cells[f].as_text().to_string()).collect()
+        rs::list_records_in(c, t, v, 0, 50, None, "").unwrap().iter().map(|r| r.cells[f].as_text().to_string()).collect()
     }
 
     #[test]
@@ -1720,7 +1767,7 @@ mod many_views {
         assert_eq!(names(&c, &t.id, &only_b, &name), ["bob"]);
         // A view of another table is refused.
         let other = ts::create_table(&mut c, &base, None, None).unwrap();
-        assert!(rs::list_records_in(&c, &other.id, &only_b, 0, 10, None).is_err());
+        assert!(rs::list_records_in(&c, &other.id, &only_b, 0, 10, None, "").is_err());
 
         assert_eq!(vs::last_view(&c, &t.id).unwrap().id, all); // nothing visited: the first
         vs::visit_view(&c, &only_b).unwrap();
@@ -1872,5 +1919,60 @@ mod entries {
         tr::purge_batch(&mut c, &tb).unwrap();
         let left: i64 = c.query_row("SELECT COUNT(*) FROM record_entry", [], |x| x.get(0)).unwrap();
         assert_eq!(left, 0);
+    }
+}
+
+mod relative_dates {
+    use super::setup;
+    use crate::models::{CellValue as V, Conjunction, FieldType, FilterCondition, FilterGroup, FilterItem, FilterOperator as Op};
+    use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, view_service as vs};
+
+    // 2024-03-13 is a Wednesday: its week runs 03-11 to 03-17.
+    const TODAY: &str = "2024-03-13";
+
+    #[test]
+    fn operators_follow_the_given_today() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let f = fs::create_field(&mut c, &t.id, None, FieldType::Date, None).unwrap();
+        let view = vs::default_view(&c, &t.id).unwrap().id;
+        let dates = ["2024-03-06", "2024-03-10", "2024-03-11", "2024-03-13T23:30", "2024-03-17", "2024-03-18", "2024-03-31", "2024-04-01"];
+        while rs::list_records(&c, &t.id, 0, 50, None).unwrap().len() < dates.len() + 1 {
+            rs::create_record(&mut c, &t.id).unwrap();
+        }
+        let ids: Vec<String> = rs::list_records(&c, &t.id, 0, 50, None).unwrap().into_iter().map(|r| r.id).collect();
+        for (id, d) in ids.iter().zip(dates) {
+            rs::update_cell(&c, &t.id, id, &f.id, V::Date(d.into())).unwrap(); // the last row stays empty
+        }
+        let found = |c: &rusqlite::Connection, op: Op, v: Option<&str>, today: &str| -> Vec<String> {
+            let cond = FilterCondition { field_id: f.id.clone(), operator: op, value: v.map(Into::into) };
+            vs::set_filter(c, &view, Some(FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] })).unwrap();
+            let mut got: Vec<String> = rs::list_records_in(c, &t.id, &view, 0, 50, None, today)
+                .unwrap()
+                .iter()
+                .map(|r| match &r.cells[&f.id] { V::Date(d) => d.clone(), _ => "-".into() })
+                .collect();
+            got.sort();
+            got
+        };
+        assert_eq!(found(&c, Op::IsToday, None, TODAY), ["2024-03-13T23:30"]); // the time of day doesn't matter
+        assert_eq!(found(&c, Op::IsBeforeToday, None, TODAY), ["2024-03-06", "2024-03-10", "2024-03-11"]); // empty is not overdue
+        assert_eq!(found(&c, Op::IsAfterToday, None, TODAY), ["2024-03-17", "2024-03-18", "2024-03-31", "2024-04-01"]);
+        assert_eq!(found(&c, Op::IsWithinDays, Some("5"), TODAY), ["2024-03-13T23:30", "2024-03-17", "2024-03-18"]);
+        assert_eq!(found(&c, Op::IsInLastDays, Some("3"), TODAY), ["2024-03-10", "2024-03-11", "2024-03-13T23:30"]);
+        assert_eq!(found(&c, Op::IsThisWeek, None, TODAY), ["2024-03-11", "2024-03-13T23:30", "2024-03-17"]);
+        assert_eq!(found(&c, Op::IsThisMonth, None, TODAY).len(), 7);
+        // The same data tomorrow: yesterday's "today" is now overdue; a Sunday's week ends that day.
+        assert_eq!(found(&c, Op::IsBeforeToday, None, "2024-03-14").len(), 4);
+        assert_eq!(found(&c, Op::IsThisWeek, None, "2024-03-17"), ["2024-03-11", "2024-03-13T23:30", "2024-03-17"]);
+        assert_eq!(found(&c, Op::IsThisMonth, None, "2024-04-20"), ["2024-04-01"]);
+        // Unfinished conditions filter nothing: no today, or no number of days.
+        assert_eq!(found(&c, Op::IsToday, None, "").len(), 9);
+        assert_eq!(found(&c, Op::IsWithinDays, Some("x"), TODAY).len(), 9);
+        assert!(rs::list_records_in(&c, &t.id, &view, 0, 10, None, "yesterday").is_err());
+        // Only date fields offer them.
+        assert!(Op::for_type(FieldType::Date).contains(&Op::IsThisWeek));
+        assert!(!Op::for_type(FieldType::SingleLineText).contains(&Op::IsToday));
+        assert!(!Op::IsToday.needs_value() && Op::IsWithinDays.needs_value() && Op::IsWithinDays.takes_days());
     }
 }

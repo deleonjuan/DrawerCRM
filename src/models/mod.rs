@@ -14,7 +14,7 @@ pub use display::display;
 pub use entry::{EntryDto, EntryKind};
 pub use delete::{DeleteKind, DeleteSummary, TrashItem, TrashKind, TrashScope, Trashed};
 pub use base::{BaseDto, BaseListItem};
-pub use field::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_COLUMN_PX, MAX_PRECISION, MAX_RATING, MIN_COLUMN_PX};
+pub use field::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, choice_color, MAX_COLUMN_PX, MAX_PRECISION, MAX_RATING, MIN_COLUMN_PX};
 pub use node::{NodeDto, NodeKind};
 pub use record::{CellChange, CellEdit, CellValue, LinkRef, PasteResult, RecordDetailDto, RecordDto};
 pub use space::SpaceDto;

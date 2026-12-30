@@ -39,8 +39,9 @@ pub struct RecordQuery {
 }
 
 /// `search` (if any) keeps rows where any visible column contains it, on top of the filter.
-pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &str, qc: &QueryCtx) -> RecordQuery {
-    let ctx = Ctx { table: ident(table), links: &qc.links, computed: &qc.computed };
+/// `today` is the user's `YYYY-MM-DD` (empty: relative date conditions are skipped).
+pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &str, qc: &QueryCtx, today: &str) -> RecordQuery {
+    let ctx = Ctx { table: ident(table), links: &qc.links, computed: &qc.computed, today };
     // Computed fields stand in with their subquery; ones with broken references are left out.
     let cols: HashMap<&str, (String, FieldType)> = fields
         .iter()
@@ -149,6 +150,7 @@ struct Ctx<'a> {
     table: String,
     links: &'a LinkTargets,
     computed: &'a HashMap<String, Computed>,
+    today: &'a str,
 }
 
 fn condition_sql(
@@ -214,6 +216,40 @@ fn condition_sql(
             Lt => format!("{col} < ?"),
             Lte => format!("{col} <= ?"),
             _ => return None,
+        });
+    }
+    if ft.is_date() && matches!(c.operator, IsToday | IsBeforeToday | IsAfterToday | IsWithinDays | IsInLastDays | IsThisWeek | IsThisMonth) {
+        if ctx.today.is_empty() {
+            return None;
+        }
+        let t = || Value::Text(ctx.today.to_string());
+        let days = |sign: &str| -> Option<Value> {
+            let n: u32 = value.trim().parse().ok().filter(|n| *n <= 36_500)?;
+            Some(Value::Text(format!("{sign}{n} days")))
+        };
+        return Some(match c.operator {
+            IsToday | IsBeforeToday | IsAfterToday => {
+                params.push(t());
+                let op = match c.operator { IsToday => "=", IsBeforeToday => "<", _ => ">" };
+                format!("date({col}) {op} date(?)")
+            }
+            IsWithinDays => {
+                params.extend([t(), t(), days("+")?]);
+                format!("date({col}) BETWEEN date(?) AND date(?, ?)")
+            }
+            IsInLastDays => {
+                params.extend([t(), days("-")?, t()]);
+                format!("date({col}) BETWEEN date(?, ?) AND date(?)")
+            }
+            // Monday to Sunday.
+            IsThisWeek => {
+                params.extend([t(), t()]);
+                format!("date({col}) BETWEEN date(?, 'weekday 0', '-6 days') AND date(?, 'weekday 0')")
+            }
+            _ => {
+                params.extend([t(), t()]);
+                format!("date({col}) BETWEEN date(?, 'start of month') AND date(?, 'start of month', '+1 month', '-1 day')")
+            }
         });
     }
     if ft.is_date() {

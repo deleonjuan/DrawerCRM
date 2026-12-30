@@ -4,7 +4,7 @@ use rusqlite::types::Value;
 use rusqlite::Connection;
 
 use super::{computed, link_service, record_query, require_table, view_service};
-use crate::models::{CellChange, CellEdit, CellValue, FieldDto, FieldOptions, FieldType, PasteResult, RecordDetailDto, RecordDto};
+use crate::models::{CellChange, CellEdit, CellValue, FieldDto, FieldType, PasteResult, RecordDetailDto, RecordDto};
 use crate::server::constants::{MAX_PAGE_SIZE, MAX_PASTE_CELLS, MAX_TEXT_CHARS};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::record_repo;
@@ -14,10 +14,11 @@ use crate::server::{validate, AppError, AppResult};
 /// Rows of the table as its first view shows them (filtered, sorted), narrowed by `search`.
 pub fn list_records(c: &Connection, table_id: &str, offset: u32, limit: u32, search: Option<&str>) -> AppResult<Vec<RecordDto>> {
     let view = view_service::default_view(c, table_id)?;
-    list_records_in(c, table_id, &view.id, offset, limit, search)
+    list_records_in(c, table_id, &view.id, offset, limit, search, "")
 }
 
 /// Rows of the table as that view shows them (its filter, sort and group), narrowed by `search`.
+/// `today` is the user's local `YYYY-MM-DD`, for "is today" and the like; empty skips those.
 pub fn list_records_in(
     c: &Connection,
     table_id: &str,
@@ -25,7 +26,11 @@ pub fn list_records_in(
     offset: u32,
     limit: u32,
     search: Option<&str>,
+    today: &str,
 ) -> AppResult<Vec<RecordDto>> {
+    if !today.is_empty() && (today.len() != 10 || validate::iso_date(today).is_err()) {
+        return Err(AppError::Invalid("Today isn't a valid date".into()));
+    }
     let t = require_table(c, table_id)?;
     let fields = field_repo::list(c, table_id)?;
     let view = view_service::view_of_table(c, table_id, view_id)?;
@@ -33,7 +38,7 @@ pub fn list_records_in(
         return Err(AppError::Invalid("Search text is too long".into()));
     }
     let ctx = record_query::QueryCtx::load(c, &fields, &t.db_table_name)?;
-    let q = record_query::build(&view, &fields, search, &t.db_table_name, &ctx);
+    let q = record_query::build(&view, &fields, search, &t.db_table_name, &ctx, today);
     let exprs: HashMap<String, String> = ctx.computed.iter().map(|(id, x)| (id.clone(), x.sql.clone())).collect();
     let mut records = record_repo::list(
         c,
@@ -201,23 +206,12 @@ pub fn paste_cells(
             continue;
         }
         let multi = f.dto.field_type == FieldType::MultipleSelect;
-        let mut choices = f.dto.choices().to_vec();
-        let known = choices.len();
-        for row in &rows {
-            let Some(text) = row.get(j) else { continue };
-            let names: Vec<&str> = if multi { text.split(',').collect() } else { vec![text.as_str()] };
-            for name in names.into_iter().map(str::trim).filter(|n| !n.is_empty()) {
-                if !choices.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
-                    let color = crate::models::CHOICE_COLORS[choices.len() % crate::models::CHOICE_COLORS.len()].to_string();
-                    choices.push(crate::models::Choice { id: String::new(), name: name.to_string(), color });
-                }
-            }
-        }
-        if choices.len() > known {
-            result.new_choices += choices.len() - known;
-            let opts = super::field_service::clean_options(f.dto.field_type, Some(FieldOptions::Select { choices }))?;
-            field_repo::update_def(&tx, fid, &f.dto.name, f.dto.field_type, opts.as_ref())?;
-        }
+        let names: Vec<&str> = rows
+            .iter()
+            .filter_map(|row| row.get(j))
+            .flat_map(|text| if multi { text.split(',').collect::<Vec<_>>() } else { vec![text.as_str()] })
+            .collect();
+        result.new_choices += super::field_service::append_choices(&tx, f, &names)?;
     }
     if result.new_choices > 0 {
         fields = field_repo::list(&tx, table_id)?;

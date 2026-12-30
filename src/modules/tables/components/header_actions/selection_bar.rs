@@ -4,6 +4,7 @@ use crate::components::button_group::ButtonGroup;
 use crate::components::confirm_dialog::ConfirmDialog;
 use crate::components::icon_button::IconButton;
 use crate::components::toast::use_toasts;
+use super::bulk_tag_menu::BulkTagMenu;
 use crate::modules::tables::components::view_menu::ViewMoreMenu;
 use crate::modules::tables::hooks::{use_table_state, Action};
 use crate::modules::tables::queries::{delete_records, duplicate_records};
@@ -19,6 +20,7 @@ pub fn SelectionBar(table_id: String) -> Element {
     let n = ids.len();
     let none = n == 0;
     let s = if n == 1 { "" } else { "s" };
+    let (tag_table, tag_ids) = (table_id.clone(), ids.clone());
     let (dup_table, dup_ids, del_table, del_ids) = (table_id.clone(), ids.clone(), table_id, ids);
 
     rsx! {
@@ -43,6 +45,7 @@ pub fn SelectionBar(table_id: String) -> Element {
                     });
                 },
             }
+            BulkTagMenu { table_id: tag_table, ids: tag_ids }
             IconButton {
                 icon: rsx! { icons::Trash2 { class: "icon-svg".to_string() } },
                 label: if none { "Delete selected records".to_string() } else { format!("Delete {n} record{s}") },

@@ -4,6 +4,7 @@ use super::cell::save_cell;
 use super::grid_cursor::{EditStart, Move};
 use crate::models::{CellValue, FieldDto, FieldType};
 use crate::modules::tables::hooks::use_table_state;
+use crate::utils::today::TODAY;
 
 /// What the editor starts with for a stored value (dates are trimmed to what the input can hold).
 fn editable(field: &FieldDto, v: &CellValue) -> String {
@@ -90,9 +91,11 @@ pub fn TextCell(
         (FieldType::Url, _) => Some(text.clone()),
         _ => None,
     };
+    // A date before the user's today (see `TODAY`); ISO text compares by day.
+    let overdue = field.highlight_overdue() && text.get(..10).is_some_and(|d| !TODAY().is_empty() && d < TODAY().as_str());
     rsx! {
         div { class: "grid-cell-wrap",
-            div { class: "grid-cell grid-cell-display", "{shown(&field, &value)}" }
+            div { class: if overdue { "grid-cell grid-cell-display grid-cell-overdue" } else { "grid-cell grid-cell-display" }, "{shown(&field, &value)}" }
             if let Some(href) = link {
                 a { class: "grid-link", href, target: "_blank", rel: "noopener noreferrer", title: "Open", "↗" }
             }

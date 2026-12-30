@@ -143,14 +143,18 @@ fn PanelBody(table_id: String, record_id: String, state: TableState, local: bool
 
     let field_row = |f: FieldDto| {
         let value = cells.get(&f.id).cloned().unwrap_or(CellValue::Null);
+        // Text-like fields open their editor at once; selects, links and toggles edit on click.
         let editable = kind_of(f.field_type) == Kind::Text;
+        // Faded only when it can't be edited at all. (Opacity also makes a stacking layer, which
+        // would put the next field above an open picker.)
+        let readonly = f.field_type.is_computed() || f.field_type.system_column().is_some();
         rsx! {
             div { key: "{id}-{f.id}", class: "rp-field",
                 label { class: "rp-label",
                     span { class: "tg-type", {field_type_glyph(f.field_type)} }
                     "{f.name}"
                 }
-                div { class: if editable { "rp-editor" } else { "rp-editor rp-readonly" },
+                div { class: if readonly { "rp-editor rp-readonly" } else { "rp-editor" },
                     Cell {
                         table_id: table_id.clone(),
                         record_id: id.clone(),
