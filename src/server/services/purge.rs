@@ -34,6 +34,7 @@ pub fn purge_table(c: &Connection, table_id: &str) -> AppResult<()> {
         field_repo::delete(c, &id)?;
     }
     view_repo::delete_for_table(c, table_id)?;
+    crate::server::repos::entry_repo::delete_for_table(c, table_id)?;
     node_repo::delete_resource(c, node_repo::TABLE, table_id)?;
     record_repo::drop_table(c, &table.db_table_name)?;
     table_repo::delete(c, table_id)?;

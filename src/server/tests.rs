@@ -1408,7 +1408,7 @@ mod trash {
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM \"t_{}\"", f.cos.id)), 2);
 
         // A database from before the trash: record tables get the new columns.
-        f.c.execute_batch(&format!("ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_time; ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_batch; ALTER TABLE view DROP COLUMN \"group\"; ALTER TABLE view DROP COLUMN options; PRAGMA user_version = 5;", f.cos.id)).unwrap();
+        f.c.execute_batch(&format!("ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_time; ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_batch; ALTER TABLE view DROP COLUMN \"group\"; ALTER TABLE view DROP COLUMN options; DROP TABLE record_entry; PRAGMA user_version = 5;", f.cos.id)).unwrap();
         crate::server::db::migrate::run(&mut f.c).unwrap();
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM pragma_table_info('t_{}') WHERE name = '__deleted_time'", f.cos.id)), 1);
     }
@@ -1797,5 +1797,80 @@ mod kanban {
         vs::set_options(&c, &board.id, ViewOptions { stack_field_id: Some(again.id.clone()), ..Default::default() }).unwrap();
         trash_service::trash_field(&mut c, &again.id).unwrap();
         assert_eq!(vs::get_view(&c, &board.id).unwrap().options.stack_field_id, None);
+    }
+}
+
+mod entries {
+    use super::setup;
+    use crate::models::{EntryKind, TableDto};
+    use crate::server::services::{entry_service as es, record_service as rs, table_service as ts, trash_service as tr};
+    use rusqlite::Connection;
+
+    fn fx() -> (Connection, TableDto, String) {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let r = rs::list_records(&c, &t.id, 0, 5, None).unwrap()[0].id.clone();
+        (c, t, r)
+    }
+
+    fn add(c: &Connection, t: &TableDto, r: &str, kind: EntryKind, body: &str, when: Option<&str>) -> crate::models::EntryDto {
+        es::add_entry(c, &t.id, r, kind, None, body.into(), when.map(String::from)).unwrap()
+    }
+
+    #[test]
+    fn entries_are_ordered_by_when_they_happened_and_can_change() {
+        let (c, t, r) = fx();
+        let call = add(&c, &t, &r, EntryKind::Call, "Intro call", Some("2024-03-01T10:00"));
+        let now = add(&c, &t, &r, EntryKind::Note, "Sent the quote", None); // now
+        let old = es::add_entry(&c, &t.id, &r, EntryKind::Meeting, Some(" Kickoff ".into()), "On site".into(), Some("2024-01-15T09:30".into())).unwrap();
+        assert_eq!(old.title.as_deref(), Some("Kickoff"));
+        let all = es::list_entries(&c, &t.id, &r, &EntryKind::ACTIVITY).unwrap();
+        assert_eq!(all.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), [now.id.clone(), call.id.clone(), old.id.clone()]);
+        assert!(!all[0].edited);
+
+        let edited = es::edit_entry(&c, &call.id, None, "Intro call, 20 min".into(), "2024-03-02T11:00".into()).unwrap();
+        assert!(edited.edited);
+        assert_eq!((edited.body.as_str(), edited.occurred_time.as_str()), ("Intro call, 20 min", "2024-03-02T11:00"));
+        es::delete_entry(&c, &now.id).unwrap();
+        assert_eq!(es::list_entries(&c, &t.id, &r, &EntryKind::ACTIVITY).unwrap().len(), 2);
+        // A comment isn't part of the activity list.
+        add(&c, &t, &r, EntryKind::Comment, "remember", None);
+        assert_eq!(es::list_entries(&c, &t.id, &r, &EntryKind::ACTIVITY).unwrap().len(), 2);
+        assert_eq!(rs::get_record(&c, &t.id, &r).unwrap().entry_count, 2);
+    }
+
+    #[test]
+    fn validation() {
+        let (c, t, r) = fx();
+        let bad = |body: &str, when: Option<&str>| es::add_entry(&c, &t.id, &r, EntryKind::Note, None, body.into(), when.map(String::from)).is_err();
+        assert!(bad("   ", None));
+        assert!(bad("x", Some("tomorrow")));
+        assert!(bad(&"x".repeat(100_001), None));
+        assert!(!bad("planned for next week", Some("2099-01-01T09:00"))); // the future is fine
+        assert!(es::add_entry(&c, &t.id, "recNope", EntryKind::Note, None, "x".into(), None).is_err());
+        assert!(es::edit_entry(&c, "entNope", None, "x".into(), "2024-01-01T00:00".into()).is_err());
+    }
+
+    #[test]
+    fn they_follow_the_record_into_the_trash_and_out_for_good() {
+        let (mut c, t, r) = fx();
+        let e = add(&c, &t, &r, EntryKind::Note, "keep", None);
+        let batch = tr::trash_records(&mut c, &t.id, vec![r.clone()]).unwrap().batch_id;
+        // In the trash: no timeline, and the entry can't be changed.
+        assert!(es::list_entries(&c, &t.id, &r, &EntryKind::ACTIVITY).is_err());
+        assert!(es::delete_entry(&c, &e.id).is_err());
+        tr::restore_batch(&mut c, &batch).unwrap();
+        assert_eq!(es::list_entries(&c, &t.id, &r, &EntryKind::ACTIVITY).unwrap().len(), 1);
+        // Deleted for good: gone with the record; and with the whole table.
+        let batch = tr::trash_records(&mut c, &t.id, vec![r.clone()]).unwrap().batch_id;
+        tr::purge_batch(&mut c, &batch).unwrap();
+        let left: i64 = c.query_row("SELECT COUNT(*) FROM record_entry", [], |x| x.get(0)).unwrap();
+        assert_eq!(left, 0);
+        let r2 = rs::list_records(&c, &t.id, 0, 5, None).unwrap()[0].id.clone();
+        add(&c, &t, &r2, EntryKind::Call, "x", None);
+        let tb = tr::trash_table(&mut c, &t.id).unwrap().batch_id;
+        tr::purge_batch(&mut c, &tb).unwrap();
+        let left: i64 = c.query_row("SELECT COUNT(*) FROM record_entry", [], |x| x.get(0)).unwrap();
+        assert_eq!(left, 0);
     }
 }

@@ -366,5 +366,6 @@ pub fn get_record(c: &Connection, table_id: &str, record_id: &str) -> AppResult<
     let t = require_table(c, table_id)?;
     let (created_time, last_modified_time) = record_repo::times(c, &t.db_table_name, record_id)?.ok_or(AppError::NotFound("record"))?;
     let record = fetch_records(c, table_id, &t.db_table_name, &[record_id.to_string()])?.pop().ok_or(AppError::NotFound("record"))?;
-    Ok(RecordDetailDto { record, created_time, last_modified_time })
+    let entry_count = crate::server::repos::entry_repo::count_for_record(c, table_id, record_id, &crate::models::EntryKind::ACTIVITY)?;
+    Ok(RecordDetailDto { record, created_time, last_modified_time, entry_count })
 }

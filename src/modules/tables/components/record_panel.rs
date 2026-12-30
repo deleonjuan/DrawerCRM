@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use super::cell::Cell;
+use super::record_activity::RecordActivity;
 use super::grid_cursor::{EditStart, Move};
 use super::grid_keys::{kind_of, Kind};
 use crate::components::confirm_dialog::ConfirmDialog;
@@ -71,6 +72,7 @@ fn PanelBody(table_id: String, record_id: String, state: TableState, local: bool
     let mut current = use_signal(|| record_id.clone());
     let mut confirm = use_signal(|| false);
     let mut busy = use_signal(|| false);
+    let mut activity = use_signal(|| false); // the Activity tab instead of the fields
 
     // The grid highlights the row being viewed (only for this table's own state).
     use_effect(move || {
@@ -91,7 +93,7 @@ fn PanelBody(table_id: String, record_id: String, state: TableState, local: bool
     });
 
     let detail_table = table_id.clone();
-    let detail = use_resource(move || {
+    let mut detail = use_resource(move || {
         let id = current();
         let t = detail_table.clone();
         async move { get_record(t, id).await }
@@ -259,10 +261,35 @@ fn PanelBody(table_id: String, record_id: String, state: TableState, local: bool
                     "Open table"
                 }
             }
-            for f in shown {
+            div { class: "rp-tabs", role: "tablist",
+                button {
+                    r#type: "button",
+                    class: if !activity() { "rp-tab rp-tab-on" } else { "rp-tab" },
+                    onclick: move |_| activity.set(false),
+                    "Fields"
+                }
+                button {
+                    r#type: "button",
+                    class: if activity() { "rp-tab rp-tab-on" } else { "rp-tab" },
+                    onclick: move |_| activity.set(true),
+                    "Activity"
+                    if let Some(n) = detail_ok.as_ref().map(|d| d.entry_count).filter(|n| *n > 0) {
+                        span { class: "rp-tab-count", "{n}" }
+                    }
+                }
+            }
+            if activity() {
+                RecordActivity {
+                    key: "{id}",
+                    table_id: table_id.clone(),
+                    record_id: id.clone(),
+                    on_change: move |_| detail.restart(),
+                }
+            }
+            for f in shown.into_iter().filter(|_| !activity()) {
                 {field_row(f)}
             }
-            if !hidden.is_empty() {
+            if !hidden.is_empty() && !activity() {
                 details { class: "rp-hidden",
                     summary { "{hidden.len()} hidden field" if hidden.len() != 1 { "s" } }
                     for f in hidden {
@@ -270,7 +297,7 @@ fn PanelBody(table_id: String, record_id: String, state: TableState, local: bool
                     }
                 }
             }
-            if let Some(d) = detail_ok {
+            if let Some(d) = detail_ok.filter(|_| !activity()) {
                 p { class: "rp-times",
                     "Created {when(&d.created_time)}"
                     if let Some(m) = &d.last_modified_time {

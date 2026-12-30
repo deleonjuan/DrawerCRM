@@ -218,3 +218,32 @@
 .kb-empty h2 { color: #fff; font-size: 18px; margin: 0 0 8px; }
 .kb-empty-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
 .tb-empty { color: rgba(255,255,255,.5); cursor: default; }
+
+/* Record panel tabs and the Activity timeline */
+.rp-tabs { display: flex; gap: 4px; margin: 0 0 12px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.rp-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; opacity: .6; font: inherit; font-size: 13px; padding: 6px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.rp-tab:hover { opacity: .9; }
+.rp-tab-on { opacity: 1; border-bottom-color: #6ea8fe; }
+.rp-tab-count { font-size: 11px; padding: 0 6px; border-radius: 999px; background: rgba(255,255,255,.12); }
+.act-composer { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.act-kinds { display: flex; gap: 6px; }
+.act-kind { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px 0 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,.14); background: none; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.act-kind .icon-svg { width: 14px; height: 14px; }
+.act-kind-on { background: rgba(110,168,254,.18); border-color: #6ea8fe; }
+.act-input { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; color: inherit; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 6px 9px; }
+.act-text { resize: vertical; }
+.act-row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+.act-when { width: auto; flex: 1; min-width: 0; color-scheme: dark; }
+.act-empty { opacity: .55; font-size: 13px; }
+.act-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.act-entry { display: flex; gap: 10px; }
+.act-icon { flex: none; width: 26px; height: 26px; border-radius: 50%; background: rgba(255,255,255,.08); display: grid; place-items: center; }
+.act-icon .icon-svg { width: 14px; height: 14px; }
+.act-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.act-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.act-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-time { opacity: .55; font-size: 12px; flex: 1; white-space: nowrap; }
+.act-tools { display: none; gap: 2px; }
+.act-entry:hover .act-tools { display: inline-flex; }
+.act-body { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-body a { color: #6ea8fe; }

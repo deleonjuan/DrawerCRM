@@ -241,6 +241,7 @@ pub fn purge_batch(c: &mut Connection, batch_id: &str) -> AppResult<()> {
             if let Some(t) = table {
                 let ids = record_repo::ids_in_batch(&tx, &t.db_table_name, batch_id)?;
                 link_repo::delete_for_records(&tx, &ids)?;
+                crate::server::repos::entry_repo::delete_for_records(&tx, &ids)?;
                 record_repo::delete_rows(&tx, &t.db_table_name, &ids)?;
             }
         }

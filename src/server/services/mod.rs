@@ -3,6 +3,7 @@ pub mod base_service;
 pub mod computed;
 pub mod purge;
 mod convert;
+pub mod entry_service;
 pub mod field_service;
 pub mod link_service;
 mod names;
