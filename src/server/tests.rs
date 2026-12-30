@@ -472,6 +472,53 @@ mod field_types {
     }
 
     #[test]
+    fn add_choices_appends_without_touching_data() {
+        let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "green".into() };
+        let (mut c, t, _, f, r) = table_with(FieldType::MultipleSelect, Some(FieldOptions::Select { choices: vec![ch("Hot")] }));
+        let hot = f.choices()[0].id.clone();
+        set(&c, &t, &r, &f, vec![V::Select(vec![hot.clone()])]);
+
+        // "hot" is already there (case is ignored), blanks are dropped, the rest get ids and colours.
+        let f2 = field_service::add_choices(&c, &f.id, vec!["VIP".into(), "hot".into(), " ".into(), "Partner".into()]).unwrap();
+        let names: Vec<&str> = f2.choices().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Hot", "VIP", "Partner"]);
+        assert_eq!(f2.choices()[0].id, hot);
+        assert!(f2.choices().iter().all(|c| !c.id.is_empty() && crate::models::CHOICE_COLORS.contains(&c.color.as_str())));
+        assert_eq!(col(&c, &t, &f2)[0], V::Select(vec![hot.clone()]));
+
+        // Not a select; a colour outside the palette.
+        let text = field_service::create_field(&mut c, &t, None, FieldType::SingleLineText, None).unwrap();
+        assert!(field_service::add_choices(&c, &text.id, vec!["x".into()]).is_err());
+        let bad = Some(FieldOptions::Select { choices: vec![Choice { id: String::new(), name: "x".into(), color: "url(evil)".into() }] });
+        assert!(field_service::create_field(&mut c, &t, None, FieldType::SingleSelect, bad).is_err());
+    }
+
+    #[test]
+    fn choice_usage_counts_live_records() {
+        let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "blue".into() };
+        let opts = Some(FieldOptions::Select { choices: vec![ch("A"), ch("B"), ch("C")] });
+
+        let (mut c, t, _, f, r) = table_with(FieldType::MultipleSelect, opts.clone());
+        let id: Vec<String> = f.choices().iter().map(|c| c.id.clone()).collect();
+        let s = |ix: &[usize]| V::Select(ix.iter().map(|&i| id[i].clone()).collect());
+        set(&c, &t, &r, &f, vec![s(&[0, 1]), s(&[1]), s(&[1, 2])]);
+        let mut usage = field_service::choice_usage(&c, &f.id).unwrap();
+        usage.sort();
+        let want = |v: &[(usize, i64)]| v.iter().map(|&(i, n)| (id[i].clone(), n)).collect::<Vec<_>>();
+        assert_eq!(usage, { let mut w = want(&[(0, 1), (1, 3), (2, 1)]); w.sort(); w });
+        // A record in the trash doesn't count.
+        crate::server::services::trash_service::trash_records(&mut c, &t, vec![r[2].clone()]).unwrap();
+        let mut usage = field_service::choice_usage(&c, &f.id).unwrap();
+        usage.sort();
+        assert_eq!(usage, { let mut w = want(&[(0, 1), (1, 2)]); w.sort(); w });
+
+        let (c, t, _, f, r) = table_with(FieldType::SingleSelect, opts);
+        let id: Vec<String> = f.choices().iter().map(|c| c.id.clone()).collect();
+        set(&c, &t, &r, &f, vec![V::Select(vec![id[0].clone()]), V::Select(vec![id[0].clone()]), V::Null]);
+        assert_eq!(field_service::choice_usage(&c, &f.id).unwrap(), [(id[0].clone(), 2)]);
+    }
+
+    #[test]
     fn selects() {
         let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "green".into() };
         let opts = Some(FieldOptions::Select { choices: vec![ch("A"), ch("B"), ch("C")] });

@@ -4,7 +4,7 @@ use rusqlite::types::Value;
 use rusqlite::Connection;
 
 use super::{computed, link_service, record_query, require_table, view_service};
-use crate::models::{CellChange, CellEdit, CellValue, FieldDto, FieldOptions, FieldType, PasteResult, RecordDetailDto, RecordDto};
+use crate::models::{CellChange, CellEdit, CellValue, FieldDto, FieldType, PasteResult, RecordDetailDto, RecordDto};
 use crate::server::constants::{MAX_PAGE_SIZE, MAX_PASTE_CELLS, MAX_TEXT_CHARS};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::record_repo;
@@ -206,23 +206,12 @@ pub fn paste_cells(
             continue;
         }
         let multi = f.dto.field_type == FieldType::MultipleSelect;
-        let mut choices = f.dto.choices().to_vec();
-        let known = choices.len();
-        for row in &rows {
-            let Some(text) = row.get(j) else { continue };
-            let names: Vec<&str> = if multi { text.split(',').collect() } else { vec![text.as_str()] };
-            for name in names.into_iter().map(str::trim).filter(|n| !n.is_empty()) {
-                if !choices.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
-                    let color = crate::models::CHOICE_COLORS[choices.len() % crate::models::CHOICE_COLORS.len()].to_string();
-                    choices.push(crate::models::Choice { id: String::new(), name: name.to_string(), color });
-                }
-            }
-        }
-        if choices.len() > known {
-            result.new_choices += choices.len() - known;
-            let opts = super::field_service::clean_options(f.dto.field_type, Some(FieldOptions::Select { choices }))?;
-            field_repo::update_def(&tx, fid, &f.dto.name, f.dto.field_type, opts.as_ref())?;
-        }
+        let names: Vec<&str> = rows
+            .iter()
+            .filter_map(|row| row.get(j))
+            .flat_map(|text| if multi { text.split(',').collect::<Vec<_>>() } else { vec![text.as_str()] })
+            .collect();
+        result.new_choices += super::field_service::append_choices(&tx, f, &names)?;
     }
     if result.new_choices > 0 {
         fields = field_repo::list(&tx, table_id)?;

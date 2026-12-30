@@ -66,9 +66,16 @@
 .tg-chip-blue { background: #1f5fae; } .tg-chip-green { background: #2a7a46; } .tg-chip-yellow { background: #8a6d0b; }
 .tg-chip-orange { background: #a8561a; } .tg-chip-red { background: #a83232; } .tg-chip-purple { background: #6b3fa0; }
 .tg-chip-pink { background: #a03f7a; } .tg-chip-gray { background: #555; }
+.tg-chip-teal { background: #1d7a74; } .tg-chip-cyan { background: #18708f; } .tg-chip-indigo { background: #4044a0; }
+.tg-chip-brown { background: #7a5232; }
 .tg-choices { min-width: 180px; padding: 6px; background: #2a2a2c; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; }
 .tg-choices .tb-option { display: flex; align-items: center; gap: 8px; width: 100%; }
 .tg-choices-empty { margin: 6px; color: rgba(255,255,255,.5); font-size: 12px; }
+.tg-choices .tb-option.is-active { background: rgba(255,255,255,.08); }
+.tg-choices .tb-search { margin-bottom: 4px; }
+.tg-choice-create { font-size: 13px; color: #8ab4ff; }
+.tg-choice-menu { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.tg-choice-menu > .tg-chip { margin: 4px 6px 6px; }
 
 /* "Add field" drawer form */
 .af { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
@@ -219,3 +226,10 @@
 .kb-empty-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
 .tb-empty { color: rgba(255,255,255,.5); cursor: default; }
 .grid-cell-overdue { color: #ff8a80; }
+
+/* Choice colours in the field form. */
+.af-swatch { width: 18px; height: 18px; padding: 0; border: 1px solid rgba(255,255,255,.25); border-radius: 50%; cursor: pointer; flex: none; }
+.af-swatch.is-current { outline: 2px solid #fff; outline-offset: 1px; }
+.af-palette { display: grid; grid-template-columns: repeat(6, 18px); gap: 8px; padding: 10px; background: #2a2a2c;
+  border: 1px solid rgba(255,255,255,.12); border-radius: 8px; }
+.af-usage { min-width: 20px; color: rgba(255,255,255,.5); font-size: 12px; text-align: right; }

@@ -166,7 +166,13 @@ pub struct Choice {
     pub color: String,
 }
 
-pub const CHOICE_COLORS: [&str; 8] = ["blue", "green", "yellow", "orange", "red", "purple", "pink", "gray"];
+pub const CHOICE_COLORS: [&str; 12] =
+    ["blue", "green", "yellow", "orange", "red", "purple", "pink", "gray", "teal", "cyan", "indigo", "brown"];
+
+/// The colour the `n`th choice gets by default.
+pub fn choice_color(n: usize) -> String {
+    CHOICE_COLORS[n % CHOICE_COLORS.len()].to_string()
+}
 
 /// Per-type settings (the `field.options` JSON column).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

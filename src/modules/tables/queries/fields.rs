@@ -50,3 +50,15 @@ pub async fn move_field(field_id: String, before_field_id: Option<String>) -> Re
     })
     .await
 }
+
+/// Appends choices to a select (names it already has are skipped); returns the field.
+#[post("/api/field/{field_id}/choices")]
+pub async fn add_choices(field_id: String, names: Vec<String>) -> Result<FieldDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::field_service::add_choices(c, &field_id, names)).await
+}
+
+/// `(choice id, count)` of live records using each choice.
+#[get("/api/field/{field_id}/choice-usage")]
+pub async fn choice_usage(field_id: String) -> Result<Vec<(String, i64)>, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::field_service::choice_usage(c, &field_id)).await
+}
