@@ -1,13 +1,14 @@
 use dioxus::prelude::*;
 
 use super::cell::save_cell;
+use super::record_panel::open_record;
 use super::grid_cursor::Move;
 use crate::components::button::{Button, ButtonVariant};
 use crate::components::dialog::Dialog;
 use crate::models::{CellValue, FieldDto, LinkRef};
+use crate::modules::layout::use_drawer;
 use crate::modules::tables::hooks::use_table_state;
 use crate::modules::tables::queries::list_link_candidates;
-use crate::routes::Route;
 
 /// Linked records as chips (each opens its table); the pencil opens the picker.
 #[component]
@@ -19,20 +20,26 @@ pub fn LinkCell(
     #[props(default)] editing: bool,
     on_done: EventHandler<Move>,
 ) -> Element {
-    let state = use_table_state();
+    let drawer = use_drawer();
     let mut open = use_signal(|| false);
     let links = value.as_links().to_vec();
     let foreign = field.link().map(|(t, _)| t.to_string()).unwrap_or_default();
-    let base_id = state.data.read().as_ref().map(|d| d.table.base_id.clone()).unwrap_or_default();
 
     rsx! {
         div { class: "grid-cell grid-chips",
             for l in links.iter().cloned() {
-                // ponytail: opens the linked table; highlight the record once the expand panel exists.
-                Link {
+                // Opens the linked record in the side panel (which has "Open table").
+                button {
                     key: "{l.id}",
-                    class: "tg-chip tg-chip-gray",
-                    to: Route::TablePage { base_id: base_id.clone(), table_id: foreign.clone() },
+                    class: "tg-chip tg-chip-gray tg-chip-btn",
+                    r#type: "button",
+                    onclick: {
+                        let (foreign, id) = (foreign.clone(), l.id.clone());
+                        move |e: Event<MouseData>| {
+                            e.stop_propagation();
+                            open_record(drawer, foreign.clone(), id.clone(), None);
+                        }
+                    },
                     if l.title.is_empty() { "Untitled" } else { "{l.title}" }
                 }
             }

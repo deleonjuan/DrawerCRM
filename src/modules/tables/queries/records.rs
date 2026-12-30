@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::models::{CellValue, LinkRef, RecordDto};
+use crate::models::{CellValue, LinkRef, RecordDetailDto, RecordDto};
 
 /// Rows as the view shows them; `search` narrows to rows where a visible column contains it.
 #[get("/api/table/{table_id}/record?offset&limit&search")]
@@ -37,4 +37,10 @@ pub async fn list_link_candidates(field_id: String, search: String, offset: u32,
         crate::server::services::link_service::candidates(c, &field_id, &search, offset, limit)
     })
     .await
+}
+
+/// One record, all fields, for the expanded view.
+#[get("/api/table/{table_id}/record/{record_id}")]
+pub async fn get_record(table_id: String, record_id: String) -> Result<RecordDetailDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::record_service::get_record(c, &table_id, &record_id)).await
 }

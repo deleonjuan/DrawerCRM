@@ -23,7 +23,7 @@ pub fn SelectionBar(table_id: String) -> Element {
     rsx! {
         ButtonGroup { label: "Selected records",
             IconButton {
-                icon: rsx! { icons::Copy { class: "icon-svg".to_string() } },
+                icon: rsx! { icons::CopyPlus { class: "icon-svg".to_string() } },
                 label: if none { "Duplicate selected records".to_string() } else { format!("Duplicate {n} record{s}") },
                 disabled: none || busy(),
                 onclick: move |_| {

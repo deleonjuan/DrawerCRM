@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 
 use rusqlite::types::Value;
-use rusqlite::{params, params_from_iter, Connection};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 
 use super::field_repo::FieldRow;
 use crate::models::{CellValue, FieldType, RecordDto};
@@ -292,4 +292,14 @@ pub fn ids_in_batch(c: &Connection, table: &str, batch: &str) -> rusqlite::Resul
     let mut st = c.prepare(&format!("SELECT __id FROM {} WHERE __deleted_batch = ?1", ident(table)))?;
     let rows = st.query_map([batch], |r| r.get(0))?.collect();
     rows
+}
+
+/// `(created, last modified)` of a record that isn't in the trash.
+pub fn times(c: &Connection, table: &str, id: &str) -> rusqlite::Result<Option<(String, Option<String>)>> {
+    c.query_row(
+        &format!("SELECT __created_time, __last_modified_time FROM {} WHERE __id = ?1 AND __deleted_time IS NULL", ident(table)),
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
 }

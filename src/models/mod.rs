@@ -12,7 +12,7 @@ pub use delete::{DeleteKind, DeleteSummary, TrashItem, TrashKind, TrashScope, Tr
 pub use base::{BaseDto, BaseListItem};
 pub use field::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, MAX_COLUMN_PX, MAX_PRECISION, MAX_RATING, MIN_COLUMN_PX};
 pub use node::{NodeDto, NodeKind};
-pub use record::{CellValue, LinkRef, RecordDto};
+pub use record::{CellValue, LinkRef, RecordDetailDto, RecordDto};
 pub use space::SpaceDto;
 pub use table::{TableDto, TableRef};
 pub use view::{Conjunction, FilterCondition, FilterGroup, FilterItem, FilterOperator, SortItem, SortOrder, ViewDto};

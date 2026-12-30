@@ -31,6 +31,8 @@ impl TableData {
 #[derive(Clone, Copy)]
 pub struct TableState {
     pub data: Signal<Option<TableData>>,
+    /// The record open in the side panel (highlighted in the grid).
+    pub expanded: Signal<Option<String>>,
     pub error: Signal<Option<String>>,
     /// Ids of the records ticked in the grid.
     pub selected: Signal<HashSet<String>>,
@@ -74,13 +76,21 @@ pub fn use_table(table_id: String) -> TableState {
         None => {}
     });
     let selected = use_signal(HashSet::new);
+    let expanded = use_signal(|| None);
     let search = use_signal(String::new);
     let reload_seq = use_signal(|| 0);
     let filter_saves = use_save_queue();
     let sort_saves = use_save_queue();
     let width_saves = use_save_queue();
     let owner = current_scope_id();
-    use_context_provider(|| TableState { data, error, selected, search, reload_seq, filter_saves, sort_saves, width_saves, owner })
+    use_context_provider(|| TableState { data, expanded, error, selected, search, reload_seq, filter_saves, sort_saves, width_saves, owner })
+}
+
+/// Two handles are the same table's state when they share its data (lets it be a component prop).
+impl PartialEq for TableState {
+    fn eq(&self, other: &Self) -> bool {
+        self.data == other.data
+    }
 }
 
 pub fn use_table_state() -> TableState {

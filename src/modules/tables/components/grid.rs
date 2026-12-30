@@ -5,6 +5,8 @@ use super::add_row::AddRow;
 use super::cell::{save_cell, CellFrame};
 use super::grid_cursor::{provide_grid_cursor, EditStart};
 use super::grid_keys::{kind_of, nav_for, Kind};
+use super::record_panel::open_record;
+use crate::modules::layout::use_drawer;
 use super::column_header::ColumnHeader;
 use crate::components::ui::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableWrapper};
 use crate::models::CellValue;
@@ -21,11 +23,13 @@ pub fn Grid() -> Element {
     let state = use_table_state();
     provide_header_drag();
     let cursor = provide_grid_cursor();
+    let drawer = use_drawer();
     let Some(data) = (state.data)() else {
         return rsx! { p { class: "grid-loading", "Loading…" } };
     };
     let table_id = data.table.id.clone();
     let selected = (state.selected)();
+    let expanded = (state.expanded)();
     let all_ids: Vec<String> = data.records.iter().map(|r| r.id.clone()).collect();
     let fields = data.visible_fields();
     let widths: Vec<u32> =
@@ -53,8 +57,10 @@ pub fn Grid() -> Element {
         });
         let Some((table_id, field, value)) = found else { return };
         let kind = kind_of(field.field_type);
+        let pos_rec = pos.record_id.clone();
+        let save_table = table_id.clone();
         let save = move |v: CellValue| {
-            let (t, r, f) = (table_id.clone(), pos.record_id.clone(), pos.field_id.clone());
+            let (t, r, f) = (save_table.clone(), pos.record_id.clone(), pos.field_id.clone());
             state.spawn(async move {
                 save_cell(state, t, r, f, v).await;
             });
@@ -62,6 +68,8 @@ pub fn Grid() -> Element {
         let mut cursor = cursor;
         match key {
             Key::Escape => cursor.clear(),
+            // Shift+Enter (and Enter on a cell with nothing to edit) opens the record.
+            Key::Enter if m.shift() || kind == Kind::ReadOnly => open_record(drawer, table_id.clone(), pos_rec.clone(), Some(state)),
             Key::Enter | Key::F2 => match kind {
                 Kind::Text | Kind::Popup => cursor.editing.set(Some(EditStart::Keep)),
                 Kind::Toggle => save(CellValue::Bool(!value.as_bool())),
@@ -147,9 +155,20 @@ pub fn Grid() -> Element {
                 }
                 TableBody {
                     for (i, record) in data.records.into_iter().enumerate() {
-                        TableRow { key: "{record.id}", class: "tg-row",
+                        TableRow { key: "{record.id}", class: if expanded.as_deref() == Some(record.id.as_str()) { "tg-row is-expanded" } else { "tg-row" },
                             TableCell { class: if selected.contains(&record.id) { "tg-index tg-frozen tg-checked" } else { "tg-index tg-frozen" },
                                 span { class: "tg-rownum", "{i + 1}" }
+                                button {
+                                    class: "tg-expand",
+                                    r#type: "button",
+                                    title: "Expand record",
+                                    aria_label: "Expand record {i + 1}",
+                                    onclick: {
+                                        let (t, r) = (table_id.clone(), record.id.clone());
+                                        move |_| open_record(drawer, t.clone(), r.clone(), Some(state))
+                                    },
+                                    icons::Maximize2 { class: "icon-svg".to_string() }
+                                }
                                 input {
                                     r#type: "checkbox",
                                     class: "tg-select",

@@ -7,6 +7,7 @@ mod add_field_form;
 mod grid;
 mod grid_cursor;
 mod grid_keys;
+mod record_panel;
 mod link_cell;
 mod select_cell;
 mod text_cell;

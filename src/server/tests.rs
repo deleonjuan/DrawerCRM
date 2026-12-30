@@ -1413,3 +1413,44 @@ mod trash {
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM pragma_table_info('t_{}') WHERE name = '__deleted_time'", f.cos.id)), 1);
     }
 }
+
+mod expand_record {
+    use super::setup;
+    use crate::models::{CellValue as V, FieldOptions as O, FieldType as T, LinkRef, Relationship};
+    use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, trash_service as tr, view_service};
+
+    #[test]
+    fn record_with_every_field_links_computed_and_times() {
+        let (mut c, base) = setup();
+        let deals = ts::create_table(&mut c, &base, None, Some("Deals".into())).unwrap();
+        let cos = ts::create_table(&mut c, &base, None, Some("Companies".into())).unwrap();
+        let o = O::Link { foreign_table_id: cos.id.clone(), relationship: Relationship::ManyOne, symmetric_field_id: None, is_one_way: true, title_field_id: None };
+        let link = fs::create_field(&mut c, &deals.id, Some("Company".into()), T::Link, Some(o)).unwrap();
+        let note = fs::create_field(&mut c, &deals.id, Some("Note".into()), T::SingleLineText, None).unwrap();
+        let created = fs::create_field(&mut c, &deals.id, None, T::CreatedTime, None).unwrap();
+        let lookup = fs::create_field(&mut c, &deals.id, Some("Co".into()), T::Lookup, Some(O::Lookup { link_field_id: link.id.clone(), lookup_field_id: cos.fields[0].id.clone() })).unwrap();
+        let d = rs::list_records(&c, &deals.id, 0, 10, None).unwrap()[0].id.clone();
+        let co = rs::list_records(&c, &cos.id, 0, 10, None).unwrap()[0].id.clone();
+        rs::update_cell(&c, &cos.id, &co, &cos.fields[0].id, V::Text("Acme".into())).unwrap();
+        rs::update_cell(&c, &deals.id, &d, &link.id, V::Links(vec![LinkRef { id: co, title: String::new() }])).unwrap();
+        rs::update_cell(&c, &deals.id, &d, &note.id, V::Text("hi".into())).unwrap();
+
+        // A field hidden in the view is still in the record.
+        let view = view_service::default_view(&c, &deals.id).unwrap().id;
+        view_service::set_hidden(&c, &view, &[note.id.clone()], true).unwrap();
+        let r = rs::get_record(&c, &deals.id, &d).unwrap();
+        assert_eq!(r.record.id, d);
+        assert_eq!(r.record.cells[&note.id], V::Text("hi".into()));
+        assert_eq!(r.record.cells[&link.id].as_links()[0].title, "Acme");
+        assert_eq!(r.record.cells[&lookup.id], V::Array(vec![V::Text("Acme".into())]));
+        assert!(matches!(r.record.cells[&created.id], V::Date(_)));
+        assert!(r.last_modified_time.is_some() && !r.created_time.is_empty());
+
+        // Not found: another table's record, an unknown id, a record in the trash.
+        assert!(rs::get_record(&c, &cos.id, &d).is_err());
+        assert!(rs::get_record(&c, &deals.id, "recNope").is_err());
+        tr::trash_records(&mut c, &deals.id, vec![d.clone()]).unwrap();
+        assert!(rs::get_record(&c, &deals.id, &d).is_err());
+    }
+}
+

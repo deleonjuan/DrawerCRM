@@ -4,7 +4,7 @@ use rusqlite::types::Value;
 use rusqlite::Connection;
 
 use super::{computed, link_service, record_query, require_table, view_service};
-use crate::models::{CellValue, FieldDto, FieldType, RecordDto};
+use crate::models::{CellValue, FieldDto, FieldType, RecordDetailDto, RecordDto};
 use crate::server::constants::{MAX_PAGE_SIZE, MAX_TEXT_CHARS};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::record_repo;
@@ -151,7 +151,7 @@ fn fetch_records(c: &Connection, table_id: &str, db_table: &str, ids: &[String])
     let marks = vec!["?"; ids.len()].join(",");
     let params = ids.iter().map(|i| rusqlite::types::Value::Text(i.clone())).collect();
     let mut rows = record_repo::list(
-        c, db_table, &fields, &format!("WHERE __id IN ({marks})"), params, "ORDER BY __auto_number", 0, ids.len() as u32, &exprs,
+        c, db_table, &fields, &format!("WHERE __deleted_time IS NULL AND __id IN ({marks})"), params, "ORDER BY __auto_number", 0, ids.len() as u32, &exprs,
     )?;
     finish_records(c, &fields, &ctx, &mut rows)?;
     Ok(rows)
@@ -188,4 +188,13 @@ pub fn duplicate_records(c: &mut Connection, table_id: &str, ids: Vec<String>) -
     }
     tx.commit()?;
     fetch_records(c, table_id, &t.db_table_name, &new_ids)
+}
+
+/// One record with all its fields filled (links and computed values too) and its times.
+/// A record in the trash is not found.
+pub fn get_record(c: &Connection, table_id: &str, record_id: &str) -> AppResult<RecordDetailDto> {
+    let t = require_table(c, table_id)?;
+    let (created_time, last_modified_time) = record_repo::times(c, &t.db_table_name, record_id)?.ok_or(AppError::NotFound("record"))?;
+    let record = fetch_records(c, table_id, &t.db_table_name, &[record_id.to_string()])?.pop().ok_or(AppError::NotFound("record"))?;
+    Ok(RecordDetailDto { record, created_time, last_modified_time })
 }

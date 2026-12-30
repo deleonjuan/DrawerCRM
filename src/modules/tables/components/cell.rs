@@ -22,6 +22,7 @@ pub fn Cell(
     #[props(default)] editing: bool,
     #[props(default = EditStart::Keep)] start: EditStart,
     on_done: EventHandler<Move>,
+    #[props(default)] form: bool,
 ) -> Element {
     match field.field_type {
         FieldType::Checkbox => rsx! { CheckboxCell { table_id, record_id, field_id: field.id, value } },
@@ -29,7 +30,7 @@ pub fn Cell(
         FieldType::Lookup | FieldType::Rollup | FieldType::AutoNumber | FieldType::CreatedTime | FieldType::LastModifiedTime => rsx! { ComputedCell { field, value } },
         FieldType::Link => rsx! { LinkCell { table_id, record_id, field, value, editing, on_done } },
         FieldType::SingleSelect | FieldType::MultipleSelect => rsx! { SelectCell { table_id, record_id, field, value, editing, on_done } },
-        _ => rsx! { TextCell { table_id, record_id, field, value, editing, start, on_done } },
+        _ => rsx! { TextCell { table_id, record_id, field, value, editing, start, on_done, form } },
     }
 }
 

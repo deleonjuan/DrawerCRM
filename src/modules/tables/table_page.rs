@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 use super::components::{Grid, TableHeaderActions};
 use super::hooks::use_table;
 use crate::components::ui::alert::{Alert, AlertDescription, AlertVariant};
-use crate::modules::layout::Page;
+use crate::modules::layout::{use_drawer, Page};
 use crate::modules::sidebar::use_node_tree;
 
 /// `/table/:table_id`. Keyed by the id, so switching tables starts fresh (state, search, menus).
@@ -20,6 +20,9 @@ pub fn TablePage(base_id: String, table_id: String) -> Element {
 #[component]
 fn TableView(table_id: String) -> Element {
     let state = use_table(table_id.clone());
+    // What the drawer shows (a record, the field form) belongs to this page's state: drop it with the page.
+    let drawer = use_drawer();
+    use_drop(move || drawer.close_now());
     let tree = use_node_tree();
     // From the sidebar tree, so a rename there updates the header too.
     let title = tree

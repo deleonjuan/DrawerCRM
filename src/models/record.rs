@@ -74,3 +74,11 @@ pub struct RecordDto {
     /// Keyed by field id.
     pub cells: HashMap<String, CellValue>,
 }
+
+/// One record for the expanded view: every field's value (hidden ones too) and its times.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecordDetailDto {
+    pub record: RecordDto,
+    pub created_time: String,
+    pub last_modified_time: Option<String>,
+}

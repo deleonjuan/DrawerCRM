@@ -106,7 +106,7 @@
 .tg-select { display: none; width: 14px; height: 14px; accent-color: #0a84ff; cursor: pointer; vertical-align: middle; }
 .tg-row:hover .tg-select, .tg-checked .tg-select, .tg-header .tg-select { display: inline-block; }
 .tg-row:hover .tg-rownum, .tg-checked .tg-rownum { display: none; }
-.tg-checked { background: rgba(10,132,255,.12) !important; }
+.tg-checked { background: #1d2a3f !important; }
 .tb-option:disabled { opacity: .4; cursor: not-allowed; }
 
 /* The whole "add column" header is the button. */
@@ -121,3 +121,30 @@
 .tg-hit { position: relative; height: 100%; }
 .tg-hit.is-active { box-shadow: inset 0 0 0 2px #0a84ff; }
 .grid-cell-display { line-height: 35px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+
+/* Expand record: the hover icon in the index cell, the highlighted row, and the side panel form. */
+.tg-expand { display: none; width: 16px; height: 16px; padding: 0; margin: 0 12px 0 0; border: 0; background: none; color: rgba(255,255,255,.55); cursor: pointer; vertical-align: middle; }
+.tg-expand:hover { color: #fff; }
+.tg-row:hover .tg-expand { display: inline-block; }
+/* Opaque: frozen cells must hide what scrolls under them. */
+.tg-row.is-expanded td { background: #1d2a3f; }
+.tg-chip-btn { border: 0; font: inherit; cursor: pointer; }
+.tg-chip-btn:hover { filter: brightness(1.2); }
+.rp { display: flex; flex-direction: column; gap: 14px; padding-top: 6px; outline: none; }
+.rp-head { display: flex; align-items: center; gap: 8px; }
+.rp-title { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-open-table { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; font: inherit; font-size: 13px;
+  border: 1px solid rgba(255,255,255,.2); background: none; color: rgba(255,255,255,.85); cursor: pointer; }
+.rp-open-table .icon-svg { width: 14px; height: 14px; }
+.rp-open-table:hover { background: rgba(255,255,255,.08); }
+.rp-field { display: flex; flex-direction: column; gap: 6px; }
+.rp-label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: rgba(255,255,255,.6); }
+.rp-editor { min-height: 36px; border-radius: 8px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); }
+.rp-editor .grid-cell-wrap { height: auto; }
+.rp-editor .grid-cell { height: 36px; border-radius: 8px; }
+.rp-editor .grid-cell-long { height: 120px; position: static; overflow: auto; padding: 8px 10px; }
+.rp-editor .grid-cell-long:focus { position: static; height: 120px; }
+.rp-readonly { opacity: .8; }
+.rp-hidden summary { cursor: pointer; font-size: 13px; color: rgba(255,255,255,.6); margin-bottom: 12px; }
+.rp-hidden .rp-field { margin-bottom: 14px; }
+.rp-times { margin: 4px 0 0; font-size: 12px; color: rgba(255,255,255,.45); }

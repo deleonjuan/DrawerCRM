@@ -34,6 +34,8 @@ pub fn TextCell(
     editing: bool,
     start: EditStart,
     on_done: EventHandler<Move>,
+    /// In the record panel: the editor is always there and doesn't grab the focus.
+    #[props(default)] form: bool,
 ) -> Element {
     let state = use_table_state();
     let ft = field.field_type;
@@ -75,7 +77,7 @@ pub fn TextCell(
             _ => editable(&field, &value),
         };
         return rsx! {
-            TextEditor { field, initial, on_commit: move |(text, mv)| commit(text, mv), on_cancel: move |_| on_done.call(Move::Stay) }
+            TextEditor { field, initial, autofocus: !form, on_commit: move |(text, mv)| commit(text, mv), on_cancel: move |_| on_done.call(Move::Stay) }
         };
     }
 
@@ -101,7 +103,7 @@ pub fn TextCell(
 /// The input of a cell being edited. Enter saves and moves down, Tab saves and moves right,
 /// Escape cancels, and leaving it saves without moving the cursor.
 #[component]
-fn TextEditor(field: FieldDto, initial: String, on_commit: EventHandler<(String, Move)>, on_cancel: EventHandler) -> Element {
+fn TextEditor(field: FieldDto, initial: String, autofocus: bool, on_commit: EventHandler<(String, Move)>, on_cancel: EventHandler) -> Element {
     let mut draft = use_signal(|| initial.clone());
     let mut done = use_signal(|| false);
     let ft = field.field_type;
@@ -149,9 +151,15 @@ fn TextEditor(field: FieldDto, initial: String, on_commit: EventHandler<(String,
                     class: "grid-cell grid-cell-long",
                     value: "{draft}",
                     onmounted: move |e| async move {
-                        let _ = e.set_focus(true).await;
+                        if autofocus {
+                            let _ = e.set_focus(true).await;
+                        }
                     },
-                    oninput: move |e| draft.set(e.value()),
+                    // Typing again after a save (the form keeps the editor) can be saved again.
+                    oninput: move |e| {
+                        done.set(false);
+                        draft.set(e.value());
+                    },
                     onblur: move |_| finish(Move::Blur),
                     onkeydown: on_key,
                 }
@@ -162,9 +170,15 @@ fn TextEditor(field: FieldDto, initial: String, on_commit: EventHandler<(String,
                     inputmode: if ft.is_numeric() { "decimal" },
                     value: "{draft}",
                     onmounted: move |e| async move {
-                        let _ = e.set_focus(true).await;
+                        if autofocus {
+                            let _ = e.set_focus(true).await;
+                        }
                     },
-                    oninput: move |e| draft.set(e.value()),
+                    // Typing again after a save (the form keeps the editor) can be saved again.
+                    oninput: move |e| {
+                        done.set(false);
+                        draft.set(e.value());
+                    },
                     onblur: move |_| finish(Move::Blur),
                     onkeydown: on_key,
                 }
