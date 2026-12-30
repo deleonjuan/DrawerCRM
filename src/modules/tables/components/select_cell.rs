@@ -226,6 +226,9 @@ pub fn SelectCell(
                                         input { r#type: "checkbox", checked: selected.contains(&c.id), tabindex: "-1" }
                                     }
                                     span { class: "tg-chip tg-chip-{c.color}", "{c.name}" }
+                                    if !multi && selected.contains(&c.id) {
+                                        span { class: "tg-choice-check", aria_label: "Current", "✓" }
+                                    }
                                 },
                             }
                         }
