@@ -46,7 +46,7 @@ fn LocalPanel(table_id: String, record_id: String, state: TableState) -> Element
 
 #[component]
 fn ForeignPanel(table_id: String, record_id: String) -> Element {
-    let state = use_table(table_id.clone());
+    let state = use_table(table_id.clone(), None);
     rsx! { PanelBody { table_id, record_id, state, local: false } }
 }
 

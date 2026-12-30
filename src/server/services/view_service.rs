@@ -2,12 +2,12 @@ use std::collections::HashSet;
 
 use rusqlite::Connection;
 
-use super::require_table;
-use crate::models::{FieldDto, FilterGroup, FilterItem, FilterOperator, GroupItem, SortItem, ViewDto, ViewOptions, MAX_FROZEN, MAX_COLUMN_PX, MIN_COLUMN_PX};
+use super::{names::uniq_name, order, require_table};
+use crate::models::{ViewSummary, ViewType, FieldDto, FilterGroup, FilterItem, FilterOperator, GroupItem, SortItem, ViewDto, ViewOptions, MAX_FROZEN, MAX_COLUMN_PX, MIN_COLUMN_PX};
 use crate::server::constants::{MAX_FILTER_CONDITIONS, MAX_FILTER_DEPTH, MAX_GROUPS, MAX_SORTS, MAX_TEXT_CHARS};
 use crate::server::repos::field_repo::{self, FieldRow};
-use crate::server::repos::view_repo;
-use crate::server::{AppError, AppResult};
+use crate::server::repos::{view_repo, visit_repo};
+use crate::server::{validate, AppError, AppResult};
 
 /// The table's default view, created the first time it's asked for (tables made before views
 /// existed get one here, so no data migration is needed).
@@ -17,6 +17,92 @@ pub fn default_view(c: &Connection, table_id: &str) -> AppResult<ViewDto> {
         Some(v) => Ok(v),
         None => Ok(view_repo::insert_default(c, table_id)?),
     }
+}
+
+/// The tabs: every view of the table in order (the default one is made if it has none yet).
+pub fn list_views(c: &Connection, table_id: &str) -> AppResult<Vec<ViewSummary>> {
+    default_view(c, table_id)?;
+    Ok(view_repo::summaries(c, table_id)?)
+}
+
+/// One view.
+pub fn get_view(c: &Connection, view_id: &str) -> AppResult<ViewDto> {
+    let v = view_repo::get(c, view_id)?.ok_or(AppError::NotFound("view"))?;
+    require_table(c, &v.table_id)?;
+    Ok(v)
+}
+
+/// The view to open a table on: the last one visited, else the first.
+pub fn last_view(c: &Connection, table_id: &str) -> AppResult<ViewDto> {
+    let first = default_view(c, table_id)?;
+    if let Some(id) = visit_repo::latest(c, visit_repo::VIEW, table_id)? {
+        if let Some(v) = view_repo::get(c, &id)?.filter(|v| v.table_id == table_id) {
+            return Ok(v);
+        }
+    }
+    Ok(first)
+}
+
+pub fn visit_view(c: &Connection, view_id: &str) -> AppResult<()> {
+    let v = get_view(c, view_id)?;
+    Ok(visit_repo::touch(c, visit_repo::VIEW, &v.id, &v.table_id)?)
+}
+
+/// A view that belongs to `table_id`.
+pub fn view_of_table(c: &Connection, table_id: &str, view_id: &str) -> AppResult<ViewDto> {
+    get_view(c, view_id).and_then(|v| if v.table_id == table_id { Ok(v) } else { Err(AppError::NotFound("view")) })
+}
+
+/// A new, empty view after the last one ("Grid view 2", …).
+pub fn create_view(c: &Connection, table_id: &str, name: Option<String>, view_type: ViewType) -> AppResult<ViewDto> {
+    default_view(c, table_id)?;
+    let views = view_repo::list_for_table(c, table_id)?;
+    let name = match name {
+        Some(n) => validate::name(&n)?,
+        None => uniq_name(crate::server::constants::DEFAULT_VIEW_NAME, &views.iter().map(|v| v.name.clone()).collect::<Vec<_>>()),
+    };
+    let order = order::between(views.last().map(|v| v.order), None);
+    Ok(view_repo::insert(c, table_id, &name, view_type, order, None)?)
+}
+
+/// A copy named "<name> copy" right after the original, with its filter, sort, group, columns and options.
+pub fn duplicate_view(c: &Connection, view_id: &str) -> AppResult<ViewDto> {
+    let src = get_view(c, view_id)?;
+    let views = view_repo::list_for_table(c, &src.table_id)?;
+    let name = uniq_name(&format!("{} copy", src.name), &views.iter().map(|v| v.name.clone()).collect::<Vec<_>>());
+    let next = views.iter().find(|v| v.order > src.order).map(|v| v.order);
+    Ok(view_repo::insert(c, &src.table_id, &name, src.view_type, order::between(Some(src.order), next), Some(&src))?)
+}
+
+pub fn rename_view(c: &Connection, view_id: &str, name: &str) -> AppResult<ViewDto> {
+    let mut v = get_view(c, view_id)?;
+    v.name = validate::name(name)?;
+    view_repo::rename(c, view_id, &v.name)?;
+    Ok(v)
+}
+
+/// Puts the view before `before_id` (last when None).
+pub fn move_view(c: &Connection, view_id: &str, before_id: Option<&str>) -> AppResult<ViewSummary> {
+    let v = get_view(c, view_id)?;
+    let others: Vec<ViewDto> = view_repo::list_for_table(c, &v.table_id)?.into_iter().filter(|x| x.id != view_id).collect();
+    let at = match before_id {
+        Some(b) => others.iter().position(|x| x.id == b).ok_or(AppError::Invalid("That view isn't in this table".into()))?,
+        None => others.len(),
+    };
+    let order = order::between(at.checked_sub(1).map(|i| others[i].order), others.get(at).map(|x| x.order));
+    view_repo::set_order(c, view_id, order)?;
+    Ok(ViewSummary { id: v.id, name: v.name, view_type: v.view_type, order })
+}
+
+/// Deletes a view for good (views aren't in the trash). A table keeps at least one.
+pub fn delete_view(c: &Connection, view_id: &str) -> AppResult<()> {
+    let v = get_view(c, view_id)?;
+    if view_repo::count_for_table(c, &v.table_id)? <= 1 {
+        return Err(AppError::Invalid("A table needs at least one view".into()));
+    }
+    view_repo::delete(c, view_id)?;
+    crate::server::repos::visit_repo::delete(c, visit_repo::VIEW, view_id)?;
+    Ok(())
 }
 
 fn require_view(c: &Connection, view_id: &str) -> AppResult<(ViewDto, Vec<FieldRow>)> {
@@ -148,17 +234,19 @@ pub fn prune_field(c: &Connection, f: &FieldDto, type_changed: bool) -> AppResul
         }
         g.items.retain(|i| !matches!(i, FilterItem::Group(g) if g.items.is_empty()));
     }
-    let mut view = default_view(c, &f.table_id)?;
-    if !f.field_type.is_groupable() {
-        view.group.retain(|g| g.field_id != f.id);
-    }
-    if let Some(g) = &mut view.filter {
-        prune(g, f, type_changed);
-        if g.items.is_empty() {
-            view.filter = None;
+    default_view(c, &f.table_id)?;
+    for mut view in view_repo::list_for_table(c, &f.table_id)? {
+        if !f.field_type.is_groupable() {
+            view.group.retain(|g| g.field_id != f.id);
         }
+        if let Some(g) = &mut view.filter {
+            prune(g, f, type_changed);
+            if g.items.is_empty() {
+                view.filter = None;
+            }
+        }
+        view_repo::save(c, &view)?;
     }
-    view_repo::save(c, &view)?;
     Ok(())
 }
 
@@ -182,16 +270,17 @@ pub fn remove_field_refs(c: &Connection, table_id: &str, field_id: &str) -> AppR
         }
         g.items.retain(|i| !matches!(i, FilterItem::Group(g) if g.items.is_empty()));
     }
-    let Some(mut view) = view_repo::first_for_table(c, table_id)? else { return Ok(()) };
-    if let Some(g) = &mut view.filter {
-        prune(g, field_id);
-        if g.items.is_empty() {
-            view.filter = None;
+    for mut view in view_repo::list_for_table(c, table_id)? {
+        if let Some(g) = &mut view.filter {
+            prune(g, field_id);
+            if g.items.is_empty() {
+                view.filter = None;
+            }
         }
+        view.sort.retain(|s| s.field_id != field_id);
+        view.group.retain(|g| g.field_id != field_id);
+        view.column_meta.remove(field_id);
+        view_repo::save(c, &view)?;
     }
-    view.sort.retain(|s| s.field_id != field_id);
-    view.group.retain(|g| g.field_id != field_id);
-    view.column_meta.remove(field_id);
-    view_repo::save(c, &view)?;
     Ok(())
 }

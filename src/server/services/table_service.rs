@@ -75,7 +75,8 @@ pub fn duplicate_table(c: &mut Connection, table_id: &str, with_data: bool) -> A
     let old = require_table(c, table_id)?;
     let fields = field_repo::list(c, table_id)?;
     let name = super::names::uniq_name(&format!("{} copy", old.name), &table_repo::names_in_base(c, &old.base_id)?);
-    let old_view = super::view_service::default_view(c, table_id)?;
+    super::view_service::default_view(c, table_id)?;
+    let old_views = view_repo::list_for_table(c, table_id)?;
 
     let id = new_id(TABLE);
     let db_table_name = format!("t_{id}");
@@ -148,15 +149,15 @@ pub fn duplicate_table(c: &mut Connection, table_id: &str, with_data: bool) -> A
         }
     }
 
-    // The copy's view: the same filter, sort and hidden columns, on the new fields.
-    let mut json = serde_json::to_string(&old_view).expect("view serialises");
-    for (o, n) in &map {
-        json = json.replace(o.as_str(), &n.dto.id);
+    // The copy's views: each with the same filter, sort, group and columns, on the new fields.
+    for old_view in &old_views {
+        let mut json = serde_json::to_string(old_view).expect("view serialises");
+        for (o, n) in &map {
+            json = json.replace(o.as_str(), &n.dto.id);
+        }
+        let remapped: ViewDto = serde_json::from_str(&json).map_err(|e| AppError::Invalid(e.to_string()))?;
+        view_repo::insert(&tx, &id, &remapped.name, remapped.view_type, remapped.order, Some(&remapped))?;
     }
-    let remapped: ViewDto = serde_json::from_str(&json).map_err(|e| AppError::Invalid(e.to_string()))?;
-    let mut view = view_repo::insert_default(&tx, &id)?;
-    (view.filter, view.sort, view.column_meta) = (remapped.filter, remapped.sort, remapped.column_meta);
-    view_repo::save(&tx, &view)?;
 
     // Right after the original in the sidebar.
     let (_, parent, at) = node_repo::position_of(&tx, node_repo::TABLE, table_id)?.ok_or(AppError::NotFound("table"))?;

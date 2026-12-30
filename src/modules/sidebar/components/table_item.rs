@@ -16,7 +16,7 @@ pub fn TableItem(node: NodeDto, #[props(default)] nested: bool) -> Element {
     let mut drop_over = use_signal(|| false);
 
     let table_id = node.resource_id.clone();
-    let selected = matches!(&route, Route::TablePage { table_id: t, .. } if *t == table_id);
+    let selected = matches!(&route, Route::TablePage { table_id: t, .. } | Route::TableViewPage { table_id: t, .. } if *t == table_id);
     // Only the first render of a table just created starts in rename mode, not every later mount.
     let start_editing = use_hook(|| tree.just_created.peek().as_deref() == Some(table_id.as_str()));
     use_effect(move || {

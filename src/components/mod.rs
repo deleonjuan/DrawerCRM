@@ -8,5 +8,6 @@ pub mod item_menu;
 pub mod inline_edit;
 pub mod page_container;
 pub mod popover;
+pub mod submenu;
 pub mod toast;
 pub mod ui;

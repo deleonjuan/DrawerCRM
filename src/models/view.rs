@@ -330,6 +330,39 @@ pub struct SortItem {
     pub order: SortOrder,
 }
 
+/// What a view shows its records as. Only the grid so far; Kanban, calendar and form views come
+/// later as more variants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ViewType {
+    #[default]
+    Grid,
+}
+
+impl ViewType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ViewType::Grid => "grid",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "grid" => Some(ViewType::Grid),
+            _ => None,
+        }
+    }
+}
+
+/// A view as the tabs list it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewSummary {
+    pub id: String,
+    pub name: String,
+    pub view_type: ViewType,
+    pub order: f64,
+}
+
 /// How tall the grid's rows are (Teable's four).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,6 +445,10 @@ pub struct ViewDto {
     pub id: String,
     pub table_id: String,
     pub name: String,
+    #[serde(default)]
+    pub view_type: ViewType,
+    #[serde(default)]
+    pub order: f64,
     pub filter: Option<FilterGroup>,
     pub sort: Vec<SortItem>,
     /// Up to `MAX_GROUPS` fields, outermost first; empty = no grouping.

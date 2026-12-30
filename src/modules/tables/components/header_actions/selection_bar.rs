@@ -4,6 +4,7 @@ use crate::components::button_group::ButtonGroup;
 use crate::components::confirm_dialog::ConfirmDialog;
 use crate::components::icon_button::IconButton;
 use crate::components::toast::use_toasts;
+use crate::modules::tables::components::view_menu::ViewMoreMenu;
 use crate::modules::tables::hooks::{use_table_state, Action};
 use crate::modules::tables::queries::{delete_records, duplicate_records};
 
@@ -48,6 +49,7 @@ pub fn SelectionBar(table_id: String) -> Element {
                 disabled: none,
                 onclick: move |_| confirm.set(true),
             }
+            ViewMoreMenu {}
         }
         if confirm() && !none {
             ConfirmDialog {

@@ -1658,3 +1658,99 @@ mod view_options {
         assert_eq!(RowHeight::ALL.map(RowHeight::px), [36, 56, 84, 108]);
     }
 }
+
+mod many_views {
+    use super::setup;
+    use crate::models::{
+        CellValue as V, Conjunction, FieldType as T, FilterCondition, FilterGroup, FilterItem, FilterOperator, ViewType,
+    };
+    use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, view_service as vs};
+
+    fn names(c: &rusqlite::Connection, t: &str, v: &str, f: &str) -> Vec<String> {
+        rs::list_records_in(c, t, v, 0, 50, None).unwrap().iter().map(|r| r.cells[f].as_text().to_string()).collect()
+    }
+
+    #[test]
+    fn create_rename_duplicate_move_delete() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let first = vs::list_views(&c, &t.id).unwrap();
+        assert_eq!(first.len(), 1);
+        let v2 = vs::create_view(&c, &t.id, None, ViewType::Grid).unwrap();
+        let v3 = vs::create_view(&c, &t.id, Some("Mine".into()), ViewType::Grid).unwrap();
+        assert_eq!((first[0].name.as_str(), v2.name.as_str()), ("Grid view", "Grid view 2"));
+        let order = |c: &rusqlite::Connection| vs::list_views(c, &t.id).unwrap().into_iter().map(|v| v.name).collect::<Vec<_>>();
+        assert_eq!(order(&c), ["Grid view", "Grid view 2", "Mine"]);
+
+        assert_eq!(vs::rename_view(&c, &v2.id, "  All deals ").unwrap().name, "All deals");
+        assert!(vs::rename_view(&c, &v2.id, " ").is_err());
+        // A copy keeps the settings and lands right after the original.
+        vs::set_sort(&c, &v2.id, vec![crate::models::SortItem { field_id: t.fields[0].id.clone(), order: crate::models::SortOrder::Desc }]).unwrap();
+        let copy = vs::duplicate_view(&c, &v2.id).unwrap();
+        assert_eq!(copy.name, "All deals copy");
+        assert_eq!(copy.sort.len(), 1);
+        assert_eq!(order(&c), ["Grid view", "All deals", "All deals copy", "Mine"]);
+        // Reorder: "Mine" to the front, then the first to the end.
+        vs::move_view(&c, &v3.id, Some(&first[0].id)).unwrap();
+        assert_eq!(order(&c), ["Mine", "Grid view", "All deals", "All deals copy"]);
+        vs::move_view(&c, &first[0].id, None).unwrap();
+        assert_eq!(order(&c), ["Mine", "All deals", "All deals copy", "Grid view"]);
+
+        for v in [&copy.id, &v3.id, &v2.id] {
+            vs::delete_view(&c, v).unwrap();
+        }
+        assert!(vs::delete_view(&c, &first[0].id).is_err()); // the last one stays
+        assert_eq!(order(&c), ["Grid view"]);
+    }
+
+    #[test]
+    fn each_view_lists_records_with_its_own_filter_and_the_last_visited_opens() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let name = t.fields[0].id.clone();
+        let recs = rs::list_records(&c, &t.id, 0, 10, None).unwrap();
+        for (r, n) in recs.iter().zip(["ann", "bob", "cy"]) {
+            rs::update_cell(&c, &t.id, &r.id, &name, V::Text(n.into())).unwrap();
+        }
+        let all = vs::list_views(&c, &t.id).unwrap()[0].id.clone();
+        let only_b = vs::create_view(&c, &t.id, None, ViewType::Grid).unwrap().id;
+        let cond = FilterCondition { field_id: name.clone(), operator: FilterOperator::Contains, value: Some("b".into()) };
+        vs::set_filter(&c, &only_b, Some(FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] })).unwrap();
+        assert_eq!(names(&c, &t.id, &all, &name), ["ann", "bob", "cy"]);
+        assert_eq!(names(&c, &t.id, &only_b, &name), ["bob"]);
+        // A view of another table is refused.
+        let other = ts::create_table(&mut c, &base, None, None).unwrap();
+        assert!(rs::list_records_in(&c, &other.id, &only_b, 0, 10, None).is_err());
+
+        assert_eq!(vs::last_view(&c, &t.id).unwrap().id, all); // nothing visited: the first
+        vs::visit_view(&c, &only_b).unwrap();
+        assert_eq!(vs::last_view(&c, &t.id).unwrap().id, only_b);
+        vs::delete_view(&c, &only_b).unwrap();
+        assert_eq!(vs::last_view(&c, &t.id).unwrap().id, all); // a deleted one isn't returned
+    }
+
+    #[test]
+    fn field_changes_clean_every_view_and_a_copied_table_copies_them_all() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let n = fs::create_field(&mut c, &t.id, Some("N".into()), T::Number, None).unwrap();
+        let v1 = vs::list_views(&c, &t.id).unwrap()[0].id.clone();
+        let v2 = vs::create_view(&c, &t.id, None, ViewType::Grid).unwrap().id;
+        for v in [&v1, &v2] {
+            vs::set_sort(&c, v, vec![crate::models::SortItem { field_id: n.id.clone(), order: crate::models::SortOrder::Asc }]).unwrap();
+        }
+        // Copying the table keeps both views, pointing at the new field.
+        let copy = ts::duplicate_table(&mut c, &t.id, false).unwrap();
+        let copied = vs::list_views(&c, &copy.id).unwrap();
+        assert_eq!(copied.len(), 2);
+        let new_n = copy.fields.iter().find(|f| f.name == "N").unwrap().id.clone();
+        for v in &copied {
+            assert_eq!(vs::get_view(&c, &v.id).unwrap().sort[0].field_id, new_n);
+        }
+        // Deleting a field leaves neither original view sorting by it.
+        crate::server::services::trash_service::trash_field(&mut c, &n.id).unwrap();
+        for v in [&v1, &v2] {
+            assert!(vs::get_view(&c, v).unwrap().sort.is_empty());
+        }
+    }
+}

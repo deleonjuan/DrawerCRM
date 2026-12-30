@@ -2,6 +2,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 pub const SPACE: &str = "space";
 pub const BASE: &str = "base";
+/// The last view opened in a table (`parent_resource_id` is the table).
+pub const VIEW: &str = "view";
 
 /// Record a visit now (one row per resource; a later visit moves its time forward).
 pub fn touch(c: &Connection, resource_type: &str, resource_id: &str, parent_id: &str) -> rusqlite::Result<()> {

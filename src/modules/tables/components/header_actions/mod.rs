@@ -9,7 +9,6 @@ mod group_menu;
 mod header_actions;
 mod hide_fields_menu;
 mod menu_search;
-mod row_height_menu;
 mod selection_bar;
 mod sort_menu;
 mod table_search;

@@ -1,10 +1,56 @@
 use dioxus::prelude::*;
 
-use crate::models::{FilterGroup, GroupItem, SortItem, ViewDto, ViewOptions};
+use crate::models::{FilterGroup, GroupItem, SortItem, ViewDto, ViewOptions, ViewSummary, ViewType};
 
-#[get("/api/table/{table_id}/view")]
-pub async fn get_view(table_id: String) -> Result<ViewDto, ServerFnError> {
-    crate::server::db::run(move |c| crate::server::services::view_service::default_view(c, &table_id)).await
+/// One view with its settings.
+#[get("/api/view/{view_id}")]
+pub async fn get_view(view_id: String) -> Result<ViewDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::get_view(c, &view_id)).await
+}
+
+/// The view a table opens on: the last one visited, else the first.
+#[get("/api/table/{table_id}/last-view")]
+pub async fn get_last_view(table_id: String) -> Result<ViewDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::last_view(c, &table_id)).await
+}
+
+/// The table's views in order, for the tabs.
+#[get("/api/table/{table_id}/views")]
+pub async fn list_views(table_id: String) -> Result<Vec<ViewSummary>, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::list_views(c, &table_id)).await
+}
+
+#[post("/api/table/{table_id}/views")]
+pub async fn create_view(table_id: String, view_type: ViewType) -> Result<ViewDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::create_view(c, &table_id, None, view_type)).await
+}
+
+#[post("/api/view/{view_id}/duplicate")]
+pub async fn duplicate_view(view_id: String) -> Result<ViewDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::duplicate_view(c, &view_id)).await
+}
+
+#[put("/api/view/{view_id}/name")]
+pub async fn rename_view(view_id: String, name: String) -> Result<ViewDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::rename_view(c, &view_id, &name)).await
+}
+
+/// Before `before_id`, or last when None.
+#[put("/api/view/{view_id}/order")]
+pub async fn move_view(view_id: String, before_id: Option<String>) -> Result<ViewSummary, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::move_view(c, &view_id, before_id.as_deref())).await
+}
+
+/// Deletes the view for good; a table keeps at least one.
+#[post("/api/view/{view_id}/delete")]
+pub async fn delete_view(view_id: String) -> Result<(), ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::delete_view(c, &view_id)).await
+}
+
+/// Remembers this as the view to open the table on next time.
+#[post("/api/view/{view_id}/visit")]
+pub async fn visit_view(view_id: String) -> Result<(), ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::visit_view(c, &view_id)).await
 }
 
 /// None clears the filter.

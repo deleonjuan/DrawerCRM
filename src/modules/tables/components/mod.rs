@@ -14,7 +14,9 @@ mod link_cell;
 mod select_cell;
 mod text_cell;
 mod toggle_cells;
+pub(crate) mod view_menu;
 mod header_actions;
 
 pub use grid::Grid;
+pub use view_menu::{provide_views, ViewSwitcher};
 pub use header_actions::TableHeaderActions;

@@ -173,3 +173,28 @@
 .tg-group-empty { font-weight: 400; color: rgba(255,255,255,.45); }
 .tg-group-count { min-width: 22px; padding: 0 7px; border-radius: 10px; background: rgba(255,255,255,.1); font-size: 12px; line-height: 20px; text-align: center; color: rgba(255,255,255,.75); }
 .tg .tg-add-row td { height: 36px; }
+
+/* The view title dropdown and the more menu (components/view_menu.rs) */
+.view-switch { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.view-switch:hover, .view-switch[aria-expanded="true"] { background: rgba(255,255,255,.08); }
+.view-switch:focus-visible { outline: 2px solid #4da3ff; outline-offset: 2px; }
+.view-switch-icon { display: inline-flex; width: 24px; height: 24px; flex: none; color: rgba(255,255,255,.75); }
+.view-switch { height: auto; min-height: 44px; padding: 4px 10px; text-align: left; }
+.view-switch-name { display: flex; flex-direction: column; min-width: 0; overflow: hidden; line-height: 1.2; }
+.view-switch-table { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.view-switch-view { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: rgba(255,255,255,.6); }
+.view-switch-chevron { width: 16px; height: 16px; flex: none; color: rgba(255,255,255,.6); }
+.page-header .popover-panel.view-menu-panel { left: 0; right: auto; min-width: 240px; max-width: 360px; width: max-content; }
+.page-header .popover-panel.view-more-panel { left: auto; right: 0; min-width: 220px; width: max-content; }
+.view-menu-panel .tb-option, .view-more-panel .tb-option { white-space: nowrap; }
+.tb-option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.tb-option-more { display: inline-flex; width: 16px; height: 16px; margin-left: auto; color: rgba(255,255,255,.55); }
+.tb-sep { height: 1px; margin: 4px 0; background: rgba(255,255,255,.1); }
+.view-menu-error { margin: 6px 10px; }
+
+/* Submenus (components/submenu.rs): a second panel beside the row, like a context menu. */
+.view-menu-panel, .view-more-panel { overflow: visible !important; }
+.submenu { position: relative; }
+.submenu-flyout { position: absolute; top: -6px; left: calc(100% - 2px); z-index: 70; min-width: 190px; padding: 5px 8px; box-sizing: border-box;
+  border-radius: 12px; background: #1c1c1e; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 12px 32px rgba(0,0,0,.5); }
+.submenu-flyout.left { left: auto; right: calc(100% - 2px); }

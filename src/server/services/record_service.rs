@@ -11,17 +11,24 @@ use crate::server::repos::record_repo;
 use crate::server::repos::table_repo::TableRow;
 use crate::server::{validate, AppError, AppResult};
 
-/// Rows of the table as its default view shows them (filtered, sorted), narrowed by `search`.
-pub fn list_records(
+/// Rows of the table as its first view shows them (filtered, sorted), narrowed by `search`.
+pub fn list_records(c: &Connection, table_id: &str, offset: u32, limit: u32, search: Option<&str>) -> AppResult<Vec<RecordDto>> {
+    let view = view_service::default_view(c, table_id)?;
+    list_records_in(c, table_id, &view.id, offset, limit, search)
+}
+
+/// Rows of the table as that view shows them (its filter, sort and group), narrowed by `search`.
+pub fn list_records_in(
     c: &Connection,
     table_id: &str,
+    view_id: &str,
     offset: u32,
     limit: u32,
     search: Option<&str>,
 ) -> AppResult<Vec<RecordDto>> {
     let t = require_table(c, table_id)?;
     let fields = field_repo::list(c, table_id)?;
-    let view = view_service::default_view(c, table_id)?;
+    let view = view_service::view_of_table(c, table_id, view_id)?;
     if search.is_some_and(|s| s.chars().count() > MAX_TEXT_CHARS) {
         return Err(AppError::Invalid("Search text is too long".into()));
     }

@@ -5,4 +5,4 @@ mod hooks;
 pub mod queries;
 mod table_page;
 
-pub use table_page::TablePage;
+pub use table_page::{TablePage, TableViewPage};

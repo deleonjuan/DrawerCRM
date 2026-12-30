@@ -9,7 +9,7 @@ use crate::modules::tables::helpers::groups::{all_group_keys, build_rows, GridRo
 use crate::modules::tables::constants::PAGE_SIZE;
 use crate::utils::save_queue::{use_save_queue, SaveQueue};
 use crate::modules::tables::queries::{
-    get_table, get_view, list_records, set_column_width, set_fields_hidden, set_view_filter, set_view_group, set_view_options, set_view_sort,
+    get_last_view, get_table, get_view, list_records, set_column_width, set_fields_hidden, set_view_filter, set_view_group, set_view_options, set_view_sort,
 };
 
 #[derive(Clone, PartialEq)]
@@ -68,22 +68,26 @@ pub struct TableState {
     owner: ScopeId,
 }
 
-async fn load_table(table_id: String) -> Result<TableData, ServerFnError> {
+/// `view_id` None opens the table on the view it was last on.
+async fn load_table(table_id: String, view_id: Option<String>) -> Result<TableData, ServerFnError> {
     let table = get_table(table_id.clone()).await?;
-    let view = get_view(table_id.clone()).await?;
-    let records = list_records(table_id, 0, PAGE_SIZE, None).await?;
+    let view = match view_id {
+        Some(v) => get_view(v).await?,
+        None => get_last_view(table_id.clone()).await?,
+    };
+    let records = list_records(table_id, view.id.clone(), 0, PAGE_SIZE, None).await?;
     Ok(TableData { table, view, records })
 }
 
-/// Loads `table_id` and provides the state to the grid and header. The page is keyed by table
-/// id, so a different table gets a fresh state.
-pub fn use_table(table_id: String) -> TableState {
+/// Loads `table_id` as `view_id` shows it and provides the state to the grid and header. The page is
+/// keyed by table and view, so another table or view gets a fresh state.
+pub fn use_table(table_id: String, view_id: Option<String>) -> TableState {
     let mut data = use_signal(|| None);
     let mut error = use_signal(|| None);
     let toasts = use_toasts();
     let loaded = use_resource(move || {
         let _ = toasts.version(); // reload after an undo or a restore
-        load_table(table_id.clone())
+        load_table(table_id.clone(), view_id.clone())
     });
     use_effect(move || match &*loaded.read() {
         Some(Ok(d)) => {
@@ -129,7 +133,7 @@ impl TableState {
         self.error.set(None);
     }
 
-    fn view_id(&self) -> Option<String> {
+    pub(super) fn view_id(&self) -> Option<String> {
         self.data.peek().as_ref().map(|d| d.view.id.clone())
     }
 
@@ -153,11 +157,11 @@ impl TableState {
 
     /// Fetch the rows again for the current view and search.
     async fn reload_records(mut self) {
-        let Some(table_id) = self.table_id() else { return };
+        let (Some(table_id), Some(view_id)) = (self.table_id(), self.view_id()) else { return };
         let seq = *self.reload_seq.peek() + 1;
         self.reload_seq.set(seq);
         let q = self.search.peek().trim().to_string();
-        let result = list_records(table_id, 0, PAGE_SIZE, (!q.is_empty()).then_some(q)).await;
+        let result = list_records(table_id, view_id, 0, PAGE_SIZE, (!q.is_empty()).then_some(q)).await;
         if *self.reload_seq.peek() != seq {
             return; // a newer reload started while this one ran
         }
@@ -321,10 +325,10 @@ impl TableState {
 
     /// Fetch everything again (fields, view and rows), e.g. after deleting or duplicating a field.
     pub fn reload_all(self) {
-        let Some(table_id) = self.table_id() else { return };
+        let (Some(table_id), view_id) = (self.table_id(), self.view_id()) else { return };
         self.spawn(async move {
             let mut data = self.data;
-            match load_table(table_id).await {
+            match load_table(table_id, view_id).await {
                 Ok(d) => data.set(Some(d)),
                 Err(e) => self.report(e),
             }

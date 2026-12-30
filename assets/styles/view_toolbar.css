@@ -11,11 +11,11 @@
 /* Header menus open right-aligned under their button and never run past the window. */
 .page-header .popover-panel { left: auto; right: 0; max-width: calc(100vw - 32px); }
 
-.tb-menu { min-width: min(300px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; padding: 8px;
+.tb-menu { min-width: min(300px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; padding: 5px 8px;
   border-radius: 12px; background: #1c1c1e; border: 1px solid rgba(255,255,255,.12);
   box-shadow: 0 12px 32px rgba(0,0,0,.5); color: rgba(255,255,255,.9); font-size: 13px; box-sizing: border-box; }
 .tb-menu-wide { min-width: min(520px, calc(100vw - 32px)); }
-.tb-menu-title { margin: 4px 6px 8px; font-size: 13px; font-weight: 500; color: rgba(255,255,255,.6); }
+.tb-menu-title { margin: 3px 6px 4px; font-size: 13px; font-weight: 500; color: rgba(255,255,255,.6); }
 .tb-empty { margin: 6px 6px 12px; color: rgba(255,255,255,.55); }
 
 .tb-search { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; margin-bottom: 6px;
@@ -26,7 +26,7 @@
 .tb-field-row { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; border-radius: 8px; }
 .tb-field-row:hover { background: rgba(255,255,255,.06); }
 .tb-field-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tb-option { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 8px; border: 0;
+.tb-option { display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; padding: 0 8px; border: 0;
   border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: default; }
 .tb-option:hover { background: rgba(255,255,255,.08); }
 

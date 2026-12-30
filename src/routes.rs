@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 use crate::modules::auth::{AuthGuard, Login};
 use crate::modules::bases::{BaseHome, BaseLayout};
 use crate::modules::spaces::{SpacePage, Spaces};
-use crate::modules::tables::TablePage;
+use crate::modules::tables::{TablePage, TableViewPage};
 
 #[derive(Debug, Clone, Routable, PartialEq)]
 #[rustfmt::skip]
@@ -22,7 +22,10 @@ pub enum Route {
                 #[route("/")]
                 BaseHome { base_id: String },
                 #[route("/table/:table_id")]
+                // Opens the table on the view it was last on.
                 TablePage { base_id: String, table_id: String },
+                #[route("/table/:table_id/:view_id")]
+                TableViewPage { base_id: String, table_id: String, view_id: String },
 }
 
 impl Route {
@@ -32,14 +35,14 @@ impl Route {
             Route::Login {} => "Login",
             Route::Spaces {} | Route::SpacePage { .. } => "Bases",
             Route::BaseHome { .. } => "Base",
-            Route::TablePage { .. } => "Table",
+            Route::TablePage { .. } | Route::TableViewPage { .. } => "Table",
         }
     }
 
     /// The base this route is inside, if any.
     pub fn base_id(&self) -> Option<&str> {
         match self {
-            Route::BaseHome { base_id } | Route::TablePage { base_id, .. } => Some(base_id),
+            Route::BaseHome { base_id } | Route::TablePage { base_id, .. } | Route::TableViewPage { base_id, .. } => Some(base_id),
             _ => None,
         }
     }
