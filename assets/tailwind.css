@@ -231,6 +231,9 @@
   .mb-1 {
     margin-bottom: calc(var(--spacing) * 1);
   }
+  .block {
+    display: block;
+  }
   .flex {
     display: flex;
   }
@@ -257,6 +260,9 @@
   }
   .max-w-7xl {
     max-width: var(--container-7xl);
+  }
+  .grow {
+    flex-grow: 1;
   }
   .caption-bottom {
     caption-side: bottom;

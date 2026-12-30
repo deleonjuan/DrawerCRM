@@ -4,10 +4,11 @@ use rusqlite::types::Value;
 use rusqlite::Connection;
 
 use super::{computed, link_service, record_query, require_table, view_service};
-use crate::models::{CellValue, FieldDto, FieldType, RecordDetailDto, RecordDto};
-use crate::server::constants::{MAX_PAGE_SIZE, MAX_TEXT_CHARS};
+use crate::models::{CellChange, CellEdit, CellValue, FieldDto, FieldOptions, FieldType, PasteResult, RecordDetailDto, RecordDto};
+use crate::server::constants::{MAX_PAGE_SIZE, MAX_PASTE_CELLS, MAX_TEXT_CHARS};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::record_repo;
+use crate::server::repos::table_repo::TableRow;
 use crate::server::{validate, AppError, AppResult};
 
 /// Rows of the table as its default view shows them (filtered, sorted), narrowed by `search`.
@@ -74,6 +75,14 @@ pub fn update_cell(
     let field = field_repo::get(c, field_id)?
         .filter(|f| f.dto.table_id == table_id)
         .ok_or(AppError::NotFound("field"))?;
+    let tx = c.unchecked_transaction()?;
+    let stored = write_cell(&tx, &t, &field, record_id, value)?;
+    tx.commit()?;
+    Ok(stored)
+}
+
+/// The write itself, inside the caller's transaction.
+fn write_cell(c: &Connection, t: &TableRow, field: &FieldRow, record_id: &str, value: CellValue) -> AppResult<CellValue> {
     if field.dto.field_type.is_computed() || field.dto.field_type.system_column().is_some() {
         return Err(AppError::Invalid("This field is read-only".into()));
     }
@@ -83,16 +92,155 @@ pub fn update_cell(
             CellValue::Null => vec![],
             _ => return Err(AppError::Invalid("That value doesn't fit this field".into())),
         };
-        let tx = c.unchecked_transaction()?;
-        let stored = link_service::set_links(&tx, &t, &field, record_id, links)?;
-        tx.commit()?;
-        return Ok(stored);
+        return link_service::set_links(c, t, field, record_id, links);
     }
     let (stored, sql) = normalize(&field.dto, value)?;
     if record_repo::update_cell(c, &t.db_table_name, record_id, &field.db_field_name, sql)? == 0 {
         return Err(AppError::NotFound("record"));
     }
     Ok(stored)
+}
+
+/// Values of these records as they are now: `record id -> field id -> value`.
+fn current_values(c: &Connection, table_id: &str, db_table: &str, ids: &[String]) -> AppResult<HashMap<String, HashMap<String, CellValue>>> {
+    let mut seen = Vec::new();
+    for id in ids {
+        if !seen.contains(id) {
+            seen.push(id.clone());
+        }
+    }
+    if seen.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(fetch_records(c, table_id, db_table, &seen)?.into_iter().map(|r| (r.id, r.cells)).collect())
+}
+
+fn too_many(n: usize) -> AppResult<()> {
+    if n > MAX_PASTE_CELLS {
+        return Err(AppError::Invalid(format!("That's {n} cells; at most {MAX_PASTE_CELLS} at a time")));
+    }
+    Ok(())
+}
+
+/// Sets many cells in one transaction (undo, redo, clearing a range). One bad value undoes the
+/// whole batch. Returns what each cell held before and holds now.
+pub fn update_cells(c: &mut Connection, table_id: &str, edits: Vec<CellEdit>) -> AppResult<Vec<CellChange>> {
+    too_many(edits.len())?;
+    let t = require_table(c, table_id)?;
+    let fields = field_repo::list(c, table_id)?;
+    let ids: Vec<String> = edits.iter().map(|e| e.record_id.clone()).collect();
+    let before = current_values(c, table_id, &t.db_table_name, &ids)?;
+    let tx = c.transaction()?;
+    let mut changes = Vec::with_capacity(edits.len());
+    for e in edits {
+        let field = fields.iter().find(|f| f.dto.id == e.field_id).ok_or(AppError::NotFound("field"))?;
+        let old = before.get(&e.record_id).and_then(|m| m.get(&e.field_id)).cloned().ok_or(AppError::NotFound("record"))?;
+        let after = write_cell(&tx, &t, field, &e.record_id, e.value)?;
+        changes.push(CellChange { record_id: e.record_id, field_id: e.field_id, before: old, after });
+    }
+    tx.commit()?;
+    Ok(changes)
+}
+
+/// Pastes a block of text: `rows[i][j]` goes to record `record_ids[i]` (then to `new_rows` new
+/// records after them), field `field_ids[j]`. The caller sends the ids it means; positions are never
+/// guessed here. Values are read per field type; a select gets a choice for any new name; cells that
+/// can't be read, or aren't editable, are skipped and reported. One transaction.
+pub fn paste_cells(
+    c: &mut Connection,
+    table_id: &str,
+    field_ids: Vec<String>,
+    record_ids: Vec<String>,
+    rows: Vec<Vec<String>>,
+    new_rows: u32,
+) -> AppResult<PasteResult> {
+    too_many(rows.iter().map(Vec::len).sum())?;
+    if rows.len() > record_ids.len() + new_rows as usize {
+        return Err(AppError::Invalid("More rows than places to put them".into()));
+    }
+    let t = require_table(c, table_id)?;
+    let before = current_values(c, table_id, &t.db_table_name, &record_ids)?;
+    let tx = c.transaction()?;
+    let mut result = PasteResult::default();
+
+    let mut ids = record_ids;
+    let mut created = Vec::new();
+    for _ in 0..new_rows {
+        let (id, _) = record_repo::insert(&tx, &t.db_table_name)?;
+        ids.push(id.clone());
+        created.push(id);
+    }
+
+    // A select takes the names it doesn't know yet as new choices (as Teable does).
+    let mut fields = field_repo::list(&tx, table_id)?;
+    for (j, fid) in field_ids.iter().enumerate() {
+        let Some(f) = fields.iter().find(|f| f.dto.id == *fid) else { continue };
+        if !f.dto.field_type.is_select() {
+            continue;
+        }
+        let multi = f.dto.field_type == FieldType::MultipleSelect;
+        let mut choices = f.dto.choices().to_vec();
+        let known = choices.len();
+        for row in &rows {
+            let Some(text) = row.get(j) else { continue };
+            let names: Vec<&str> = if multi { text.split(',').collect() } else { vec![text.as_str()] };
+            for name in names.into_iter().map(str::trim).filter(|n| !n.is_empty()) {
+                if !choices.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+                    let color = crate::models::CHOICE_COLORS[choices.len() % crate::models::CHOICE_COLORS.len()].to_string();
+                    choices.push(crate::models::Choice { id: String::new(), name: name.to_string(), color });
+                }
+            }
+        }
+        if choices.len() > known {
+            result.new_choices += choices.len() - known;
+            let opts = super::field_service::clean_options(f.dto.field_type, Some(FieldOptions::Select { choices }))?;
+            field_repo::update_def(&tx, fid, &f.dto.name, f.dto.field_type, opts.as_ref())?;
+        }
+    }
+    if result.new_choices > 0 {
+        fields = field_repo::list(&tx, table_id)?;
+    }
+
+    for (i, row) in rows.iter().enumerate() {
+        for (j, text) in row.iter().enumerate() {
+            let Some(fid) = field_ids.get(j) else { break };
+            let Some(field) = fields.iter().find(|f| f.dto.id == *fid) else { continue };
+            let place = format!("row {}, {}", i + 1, field.dto.name);
+            if field.dto.field_type.is_computed() || field.dto.field_type.system_column().is_some() {
+                result.skipped.push(format!("{} is calculated", field.dto.name));
+                continue;
+            }
+            let value = if field.dto.field_type == FieldType::Link {
+                let titles: Vec<String> = text.split(',').map(String::from).collect();
+                let (mut links, unknown) = link_service::resolve_titles(&tx, field, &titles)?;
+                if field.dto.link().is_some_and(|(_, r)| r.single()) {
+                    links.truncate(1);
+                }
+                for u in unknown {
+                    result.skipped.push(format!("{place}: no record titled “{u}”"));
+                }
+                if links.is_empty() && !text.trim().is_empty() { continue } else { CellValue::Links(links) }
+            } else {
+                match super::convert::parse_text(&field.dto, text) {
+                    Some(v) => v,
+                    None => {
+                        result.skipped.push(format!("{place}: “{text}” doesn't fit"));
+                        continue;
+                    }
+                }
+            };
+            let old = before.get(&ids[i]).and_then(|m| m.get(fid)).cloned().unwrap_or(CellValue::Null);
+            match write_cell(&tx, &t, field, &ids[i], value) {
+                Ok(after) => result.changes.push(CellChange { record_id: ids[i].clone(), field_id: fid.clone(), before: old, after }),
+                Err(e) => result.skipped.push(format!("{place}: {e}")),
+            }
+        }
+    }
+    tx.commit()?;
+    if !created.is_empty() {
+        result.new_records = fetch_records(c, table_id, &t.db_table_name, &created)?;
+    }
+    Ok(result)
 }
 
 /// The value as stored plus its SQLite form. Empty values are NULL; a type mismatch is rejected.

@@ -11,5 +11,6 @@ mod menu_search;
 mod selection_bar;
 mod sort_menu;
 mod table_search;
+mod undo_bar;
 
 pub use header_actions::TableHeaderActions;

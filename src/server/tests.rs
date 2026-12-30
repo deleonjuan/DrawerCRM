@@ -1454,3 +1454,112 @@ mod expand_record {
     }
 }
 
+mod paste {
+    use super::setup;
+    use crate::models::{CellEdit, CellValue as V, FieldOptions as O, FieldType as T, LinkRef, Relationship, TableDto};
+    use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, trash_service as tr};
+    use rusqlite::Connection;
+
+    struct Fx {
+        c: Connection,
+        t: TableDto,
+        recs: Vec<String>,
+        ids: Vec<String>, // field ids: Name, Qty, Stage, Day, Done, Tags, Co (link), Calc (lookup)
+    }
+
+    fn fx() -> Fx {
+        let (mut c, base) = setup();
+        let cos = ts::create_table(&mut c, &base, None, Some("Companies".into())).unwrap();
+        let acme = rs::list_records(&c, &cos.id, 0, 10, None).unwrap()[0].id.clone();
+        rs::update_cell(&c, &cos.id, &acme, &cos.fields[0].id, V::Text("Acme".into())).unwrap();
+        let t = ts::create_table(&mut c, &base, None, Some("Deals".into())).unwrap();
+        let mut mk = |n: &str, ft, o| fs::create_field(&mut c, &t.id, Some(n.into()), ft, o).unwrap().id;
+        let qty = mk("Qty", T::Number, None);
+        let stage = mk("Stage", T::SingleSelect, None);
+        let day = mk("Day", T::Date, None);
+        let done = mk("Done", T::Checkbox, None);
+        let tags = mk("Tags", T::MultipleSelect, None);
+        let link = O::Link { foreign_table_id: cos.id.clone(), relationship: Relationship::ManyOne, symmetric_field_id: None, is_one_way: true, title_field_id: None };
+        let co = mk("Co", T::Link, Some(link));
+        let calc = mk("Calc", T::Lookup, Some(O::Lookup { link_field_id: co.clone(), lookup_field_id: cos.fields[0].id.clone() }));
+        let recs = rs::list_records(&c, &t.id, 0, 10, None).unwrap().into_iter().map(|r| r.id).collect();
+        Fx { c, t: t.clone(), recs, ids: vec![t.fields[0].id.clone(), qty, stage, day, done, tags, co, calc] }
+    }
+
+    fn grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter().map(|r| r.iter().map(|s| s.to_string()).collect()).collect()
+    }
+
+    #[test]
+    fn a_block_is_read_per_field_type() {
+        let mut f = fx();
+        let rows = grid(&[
+            &["Alpha", "$1,200.50", "Hot", "2024/03/01", "yes", "x, y", "acme", "ignored"],
+            &["Beta", "abc", "hot", "03/01/2024", "no", "y", "Nowhere", ""],
+        ]);
+        let r = rs::paste_cells(&mut f.c, &f.t.id, f.ids.clone(), f.recs[..2].to_vec(), rows, 0).unwrap();
+        let get = |rec: usize, fi: usize| r.changes.iter().find(|c| c.record_id == f.recs[rec] && c.field_id == f.ids[fi]).map(|c| c.after.clone());
+        assert_eq!(get(0, 0), Some(V::Text("Alpha".into())));
+        assert_eq!(get(0, 1), Some(V::Number(1200.5)));
+        assert_eq!(get(0, 3), Some(V::Date("2024-03-01".into())));
+        assert_eq!(get(0, 4), Some(V::Bool(true)));
+        assert_eq!(get(0, 6).unwrap().as_links()[0].title, "Acme");
+        // New names become choices (case-insensitively the same one), and the stored ids are those.
+        assert_eq!(r.new_choices, 3); // Hot, x, y
+        let stage = ts::get_table(&f.c, &f.t.id).unwrap().fields.into_iter().find(|x| x.id == f.ids[2]).unwrap();
+        assert_eq!(stage.choices().len(), 1);
+        assert_eq!(get(0, 2), get(1, 2));
+        // What can't be read or isn't editable is skipped and said so; the rest still lands.
+        assert_eq!(get(1, 1), None);
+        assert_eq!(get(1, 3), None);
+        assert_eq!(get(1, 6), None);
+        assert!(get(0, 7).is_none());
+        let said = r.skipped.join("|");
+        assert!(said.contains("doesn't fit") && said.contains("Nowhere") && said.contains("calculated"), "{said}");
+        assert_eq!(get(1, 4), Some(V::Bool(false))); // "no" -> unchecked
+    }
+
+    #[test]
+    fn before_values_new_rows_and_the_cap() {
+        let mut f = fx();
+        rs::update_cell(&f.c, &f.t.id, &f.recs[0], &f.ids[1], V::Number(7.0)).unwrap();
+        let r = rs::paste_cells(&mut f.c, &f.t.id, vec![f.ids[1].clone()], vec![f.recs[0].clone()], grid(&[&["9"], &["10"], &["11"]]), 2).unwrap();
+        assert_eq!(r.changes[0].before, V::Number(7.0));
+        assert_eq!(r.changes[0].after, V::Number(9.0));
+        assert_eq!(r.new_records.len(), 2);
+        assert_eq!(r.changes[1].before, V::Null); // a brand new row
+        assert_eq!(r.new_records[0].cells[&f.ids[1]], V::Number(10.0));
+        assert_eq!(rs::list_records(&f.c, &f.t.id, 0, 10, None).unwrap().len(), 5);
+        // More rows than places, and too many cells.
+        assert!(rs::paste_cells(&mut f.c, &f.t.id, vec![f.ids[1].clone()], vec![f.recs[0].clone()], grid(&[&["1"], &["2"]]), 0).is_err());
+        let big = vec![vec!["1".to_string(); 101]; 101];
+        assert!(rs::paste_cells(&mut f.c, &f.t.id, vec![f.ids[1].clone()], f.recs.clone(), big, 200).is_err());
+    }
+
+    #[test]
+    fn batch_edits_are_all_or_nothing_and_undo_with_before() {
+        let mut f = fx();
+        let edit = |r: usize, fi: usize, v: V| CellEdit { record_id: f.recs[r].clone(), field_id: f.ids[fi].clone(), value: v };
+        let changes = rs::update_cells(&mut f.c, &f.t.id, vec![edit(0, 1, V::Number(1.0)), edit(1, 1, V::Number(2.0))]).unwrap();
+        assert_eq!(changes.iter().map(|c| c.after.clone()).collect::<Vec<_>>(), [V::Number(1.0), V::Number(2.0)]);
+        // The second value is wrong for its field: nothing of the batch is written.
+        let bad = vec![edit(0, 1, V::Number(5.0)), edit(1, 1, V::Text("x".into()))];
+        assert!(rs::update_cells(&mut f.c, &f.t.id, bad).is_err());
+        assert_eq!(rs::list_records(&f.c, &f.t.id, 0, 10, None).unwrap()[0].cells[&f.ids[1]], V::Number(1.0));
+        // Undo = write the `before` values back.
+        let undo: Vec<CellEdit> = changes.iter().map(|c| CellEdit { record_id: c.record_id.clone(), field_id: c.field_id.clone(), value: c.before.clone() }).collect();
+        rs::update_cells(&mut f.c, &f.t.id, undo).unwrap();
+        assert_eq!(rs::list_records(&f.c, &f.t.id, 0, 10, None).unwrap()[0].cells[&f.ids[1]], V::Null);
+        // Links come back as links, and read-only fields refuse.
+        assert!(rs::update_cells(&mut f.c, &f.t.id, vec![edit(0, 7, V::Text("x".into()))]).is_err());
+        let _ = LinkRef::default();
+    }
+
+    #[test]
+    fn restoring_twice_is_harmless() {
+        let mut f = fx();
+        let t = tr::trash_records(&mut f.c, &f.t.id, vec![f.recs[0].clone()]).unwrap();
+        tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
+        tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
+    }
+}

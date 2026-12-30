@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 use crate::components::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::ui::table::{TableCell, TableRow};
 use crate::modules::tables::constants::ADD_ROW_LABEL;
-use crate::modules::tables::hooks::use_table_state;
+use crate::modules::tables::hooks::{use_table_state, Action};
 use crate::modules::tables::queries::create_record;
 
 /// Last row of the grid: "+" in the row-number column, like Teable. Clicking anywhere on it adds a row.
@@ -14,7 +14,10 @@ pub fn AddRow(table_id: String, columns: usize) -> Element {
         let table_id = table_id.clone();
         state.spawn(async move {
             match create_record(table_id).await {
-                Ok(r) => state.push_record(r),
+                Ok(r) => {
+                    state.record(Action::Records { ids: vec![r.id.clone()], batch: String::new(), deleted: false });
+                    state.push_record(r);
+                }
                 Err(e) => state.report(e),
             }
         });

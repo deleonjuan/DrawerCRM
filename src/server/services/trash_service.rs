@@ -160,7 +160,8 @@ fn need_alive(what: &str, alive: bool, name: &str) -> AppResult<()> {
 /// Brings a batch back. Its parent has to be out of the trash already (restoring a table needs its
 /// base, a record its table…). A folder whose name was taken meanwhile comes back as "name (restored)".
 pub fn restore_batch(c: &mut Connection, batch_id: &str) -> AppResult<()> {
-    let b = trash_repo::get(c, batch_id)?.ok_or(AppError::NotFound("trash item"))?;
+    // Restoring what is already back (the toast and Cmd+Z can both ask) changes nothing.
+    let Some(b) = trash_repo::get(c, batch_id)? else { return Ok(()) };
     let tx = c.transaction()?;
     let name_of = |sql: &str, id: &str| -> String { tx.query_row(sql, [id], |r| r.get(0)).unwrap_or_default() };
     match b.kind {

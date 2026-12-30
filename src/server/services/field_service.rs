@@ -233,7 +233,8 @@ struct Change {
 }
 
 fn plan(c: &Connection, field_id: &str, name: Option<&str>, new_type: Option<FieldType>, options: Option<FieldOptions>) -> AppResult<Change> {
-    use super::convert::{convert, display};
+    use super::convert::convert;
+    use crate::models::display;
     let old = field_repo::get(c, field_id)?.ok_or(AppError::NotFound("field"))?;
     let table = require_table(c, &old.dto.table_id)?;
     let (old_type, new_type) = (old.dto.field_type, new_type.unwrap_or(old.dto.field_type));

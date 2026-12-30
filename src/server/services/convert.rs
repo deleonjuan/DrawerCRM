@@ -1,22 +1,7 @@
 //! Moving values between field types when a field's type changes. Everything goes through text
 //! ("what the cell shows"), then the new type reads that text; `record_service::normalize` has the last word.
-use crate::models::{CellValue, FieldDto, FieldType};
+use crate::models::{display, CellValue, FieldDto, FieldType};
 use crate::server::validate;
-
-/// What a cell shows, as text; None for an empty cell.
-pub fn display(f: &FieldDto, v: &CellValue) -> Option<String> {
-    let s = match v {
-        CellValue::Text(s) | CellValue::Date(s) => s.clone(),
-        CellValue::Number(n) => n.to_string(),
-        CellValue::Bool(b) => b.to_string(),
-        CellValue::Select(ids) => {
-            let names: Vec<&str> = ids.iter().filter_map(|i| f.choices().iter().find(|c| c.id == *i)).map(|c| c.name.as_str()).collect();
-            names.join(", ")
-        }
-        _ => String::new(),
-    };
-    (!s.is_empty()).then_some(s)
-}
 
 pub fn convert(from: &FieldDto, to: &FieldDto, v: CellValue) -> CellValue {
     // Same type: the value stays; `normalize` re-checks it against the new options.
@@ -41,11 +26,35 @@ pub fn convert(from: &FieldDto, to: &FieldDto, v: CellValue) -> CellValue {
     }
 }
 
+/// Text typed or pasted into a cell of this type, as a value; None when it can't be read as one.
+/// Empty text is an empty cell. Links are looked up by title elsewhere (`link_service`).
+pub fn parse_text(f: &FieldDto, text: &str) -> Option<CellValue> {
+    use FieldType::*;
+    if text.trim().is_empty() {
+        return Some(CellValue::Null);
+    }
+    match f.field_type {
+        t if t.is_text() => Some(CellValue::Text(text.to_string())),
+        Number | Currency | Rating => number(text).map(CellValue::Number),
+        Checkbox => Some(CellValue::Bool(truthy(text))),
+        Date => date(text).map(CellValue::Date),
+        SingleSelect | MultipleSelect => {
+            let ids: Vec<String> = text
+                .split(',')
+                .filter_map(|n| f.choices().iter().find(|c| c.name.eq_ignore_ascii_case(n.trim())).map(|c| c.id.clone()))
+                .take(if f.field_type == SingleSelect { 1 } else { usize::MAX })
+                .collect();
+            Some(CellValue::Select(ids))
+        }
+        _ => None,
+    }
+}
+
 /// "$1,200.50", "15 %", "true" -> number.
 fn number(text: &str) -> Option<f64> {
     let t = text.trim();
     match t.to_ascii_lowercase().as_str() {
-        "true" => return Some(1.0),
+        "true" | "checked" => return Some(1.0),
         "false" => return Some(0.0),
         _ => {}
     }

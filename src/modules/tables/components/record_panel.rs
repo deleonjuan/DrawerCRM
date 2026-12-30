@@ -10,7 +10,7 @@ use crate::components::toast::use_toasts;
 use crate::models::{CellValue, FieldDto};
 use crate::modules::layout::{use_drawer, DrawerCtl, PageHeader};
 use crate::modules::tables::helpers::field_type_glyph;
-use crate::modules::tables::hooks::{use_table, TableState};
+use crate::modules::tables::hooks::{use_table, Action, TableState};
 use crate::modules::tables::queries::{delete_records, duplicate_records, get_record};
 use crate::routes::Route;
 
@@ -199,6 +199,8 @@ fn PanelBody(table_id: String, record_id: String, state: TableState, local: bool
                     spawn(async move {
                         match duplicate_records(t, vec![i]).await {
                             Ok(copies) => {
+                                let ids = copies.iter().map(|r| r.id.clone()).collect();
+                                state.record(Action::Records { ids, batch: String::new(), deleted: false });
                                 state.reload();
                                 if let Some(c) = copies.first() {
                                     current.set(c.id.clone());
@@ -289,6 +291,7 @@ fn PanelBody(table_id: String, record_id: String, state: TableState, local: bool
                         spawn(async move {
                             match delete_records(t, vec![i.clone()]).await {
                                 Ok(trashed) => {
+                                    state.record(Action::Records { ids: vec![i.clone()], batch: trashed.batch_id.clone(), deleted: true });
                                     state.remove_records(&[i]);
                                     toasts.show(trashed.message, Some(trashed.batch_id));
                                     drawer.close();

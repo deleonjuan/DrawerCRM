@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::models::{CellValue, LinkRef, RecordDetailDto, RecordDto};
+use crate::models::{CellChange, CellEdit, CellValue, LinkRef, PasteResult, RecordDetailDto, RecordDto};
 
 /// Rows as the view shows them; `search` narrows to rows where a visible column contains it.
 #[get("/api/table/{table_id}/record?offset&limit&search")]
@@ -43,4 +43,25 @@ pub async fn list_link_candidates(field_id: String, search: String, offset: u32,
 #[get("/api/table/{table_id}/record/{record_id}")]
 pub async fn get_record(table_id: String, record_id: String) -> Result<RecordDetailDto, ServerFnError> {
     crate::server::db::run(move |c| crate::server::services::record_service::get_record(c, &table_id, &record_id)).await
+}
+
+/// Many cells in one transaction (undo, redo, clearing a range); returns before and after of each.
+#[put("/api/table/{table_id}/cells")]
+pub async fn update_cells(table_id: String, edits: Vec<CellEdit>) -> Result<Vec<CellChange>, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::record_service::update_cells(c, &table_id, edits)).await
+}
+
+/// Pastes text into the cells at `record_ids` x `field_ids` (and `new_rows` new records after them).
+#[post("/api/table/{table_id}/paste")]
+pub async fn paste_cells(
+    table_id: String,
+    field_ids: Vec<String>,
+    record_ids: Vec<String>,
+    rows: Vec<Vec<String>>,
+    new_rows: u32,
+) -> Result<PasteResult, ServerFnError> {
+    crate::server::db::run(move |c| {
+        crate::server::services::record_service::paste_cells(c, &table_id, field_ids, record_ids, rows, new_rows)
+    })
+    .await
 }

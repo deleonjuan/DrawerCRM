@@ -148,3 +148,9 @@
 .rp-hidden summary { cursor: pointer; font-size: 13px; color: rgba(255,255,255,.6); margin-bottom: 12px; }
 .rp-hidden .rp-field { margin-bottom: 14px; }
 .rp-times { margin: 4px 0 0; font-size: 12px; color: rgba(255,255,255,.45); }
+
+/* Selected range of cells (components/grid_cursor.rs). Text in the grid isn't selectable, so dragging
+   across cells selects cells; the editors stay normal. */
+.tg-hit.in-range { background: rgba(10,132,255,.16); }
+.tg-scroll { user-select: none; -webkit-user-select: none; }
+.tg-scroll input, .tg-scroll textarea { user-select: text; -webkit-user-select: text; }

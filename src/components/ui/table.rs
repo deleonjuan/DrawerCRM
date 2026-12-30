@@ -6,6 +6,7 @@ use tw_merge::tw_merge;
 #[component]
 pub fn TableWrapper(
     #[props(into, optional)] class: Option<String>,
+    #[props(into, optional)] id: Option<String>,
     // Local change: the grid makes its scroll area focusable and handles keys there.
     #[props(optional)] onkeydown: Option<EventHandler<KeyboardEvent>>,
     #[props(optional)] onmounted: Option<EventHandler<MountedEvent>>,
@@ -17,6 +18,7 @@ pub fn TableWrapper(
     rsx! {
         div {
             "data-name": "TableWrapper",
+            id: id.as_deref(),
             class: "{merged}",
             tabindex: if onkeydown.is_some() { "0" },
             onkeydown: move |e| {

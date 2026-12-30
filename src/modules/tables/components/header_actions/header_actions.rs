@@ -6,6 +6,7 @@ use super::hide_fields_menu::HideFieldsMenu;
 use super::sort_menu::SortMenu;
 use super::selection_bar::SelectionBar;
 use super::table_search::TableSearch;
+use super::undo_bar::UndoBar;
 use crate::components::button_group::ButtonGroup;
 use crate::modules::tables::hooks::use_table_state;
 
@@ -18,6 +19,7 @@ pub fn TableHeaderActions() -> Element {
 
     rsx! {
         AddRecordButton { table_id: table_id.clone() }
+        UndoBar {}
         ButtonGroup { label: "View options",
             HideFieldsMenu {}
             FilterMenu {}

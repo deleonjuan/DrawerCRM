@@ -4,7 +4,7 @@ use crate::components::button_group::ButtonGroup;
 use crate::components::confirm_dialog::ConfirmDialog;
 use crate::components::icon_button::IconButton;
 use crate::components::toast::use_toasts;
-use crate::modules::tables::hooks::use_table_state;
+use crate::modules::tables::hooks::{use_table_state, Action};
 use crate::modules::tables::queries::{delete_records, duplicate_records};
 
 /// Duplicate and Delete for the records ticked in the grid; both are disabled until one is.
@@ -31,7 +31,8 @@ pub fn SelectionBar(table_id: String) -> Element {
                     busy.set(true);
                     state.spawn(async move {
                         match duplicate_records(t, ids).await {
-                            Ok(_) => {
+                            Ok(copies) => {
+                                state.record(Action::Records { ids: copies.iter().map(|r| r.id.clone()).collect(), batch: String::new(), deleted: false });
                                 state.set_selection(Default::default());
                                 state.reload();
                             }
@@ -62,6 +63,7 @@ pub fn SelectionBar(table_id: String) -> Element {
                     state.spawn(async move {
                         match delete_records(t, ids).await {
                             Ok(t) => {
+                                state.record(Action::Records { ids: ids_for_removal.clone(), batch: t.batch_id.clone(), deleted: true });
                                 state.remove_records(&ids_for_removal);
                                 toasts.show(t.message, Some(t.batch_id));
                             }

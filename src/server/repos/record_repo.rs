@@ -303,3 +303,14 @@ pub fn times(c: &Connection, table: &str, id: &str) -> rusqlite::Result<Option<(
     )
     .optional()
 }
+
+/// The first live record whose `column` text equals `title`, ignoring case.
+pub fn id_by_title(c: &Connection, table: &str, column: &str, title: &str) -> rusqlite::Result<Option<String>> {
+    let txt = text_of(&ident(column));
+    c.query_row(
+        &format!("SELECT __id FROM {} WHERE __deleted_time IS NULL AND lower({txt}) = lower(?1) ORDER BY __auto_number LIMIT 1", ident(table)),
+        [title],
+        |r| r.get(0),
+    )
+    .optional()
+}

@@ -22,3 +22,5 @@ pub const MAX_CHOICES: usize = 100;
 pub const CHOICE_ID_PREFIX: &str = "cho";
 /// Items stay in the trash this long before they are deleted for good.
 pub const TRASH_RETENTION_DAYS: u32 = 30;
+/// Most cells one paste or batch edit may touch.
+pub const MAX_PASTE_CELLS: usize = 10_000;

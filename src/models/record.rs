@@ -82,3 +82,30 @@ pub struct RecordDetailDto {
     pub created_time: String,
     pub last_modified_time: Option<String>,
 }
+
+/// One cell to set (the batch endpoints take a list of these).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellEdit {
+    pub record_id: String,
+    pub field_id: String,
+    pub value: CellValue,
+}
+
+/// A cell that changed: what it held and what it holds now (what undo and redo need).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellChange {
+    pub record_id: String,
+    pub field_id: String,
+    pub before: CellValue,
+    pub after: CellValue,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PasteResult {
+    pub changes: Vec<CellChange>,
+    pub new_records: Vec<RecordDto>,
+    /// Cells that were left alone, and why.
+    pub skipped: Vec<String>,
+    /// Choices added to select fields because the pasted names were new.
+    pub new_choices: usize,
+}

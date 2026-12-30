@@ -4,7 +4,10 @@ use super::add_column::AddColumn;
 use super::add_row::AddRow;
 use super::cell::{save_cell, CellFrame};
 use super::grid_cursor::{provide_grid_cursor, EditStart};
-use super::grid_keys::{kind_of, nav_for, Kind};
+use super::grid_actions::{clear_range, copy_range, plan_paste, run_paste, PastePlan};
+use super::grid_keys::{kind_of, nav_for, Kind, Nav};
+use crate::components::confirm_dialog::ConfirmDialog;
+use crate::components::toast::use_toasts;
 use super::record_panel::open_record;
 use crate::modules::layout::use_drawer;
 use super::column_header::ColumnHeader;
@@ -24,6 +27,36 @@ pub fn Grid() -> Element {
     provide_header_drag();
     let cursor = provide_grid_cursor();
     let drawer = use_drawer();
+    let toasts = use_toasts();
+    let mut pending_paste = use_signal(|| None::<PastePlan>);
+    // Pasting: the page reports the clipboard text when the grid itself has the focus (a paste into
+    // an input or a header field is left to that input), and Rust works out where it goes.
+    use_hook(move || {
+        let mut feed = document::eval(
+            r#"if (window.__tgPaste) document.removeEventListener('paste', window.__tgPaste);
+               window.__tgPaste = (e) => {
+                 const el = document.getElementById('tg-scroll');
+                 if (!el || e.target !== el) return;
+                 e.preventDefault();
+                 dioxus.send(e.clipboardData.getData('text/plain'));
+               };
+               document.addEventListener('paste', window.__tgPaste);"#,
+        );
+        spawn(async move {
+            while let Ok(text) = feed.recv::<String>().await {
+                if cursor.is_editing() {
+                    continue;
+                }
+                let Some(plan) = plan_paste(state, cursor, &text) else { continue };
+                // Adding a lot of records at once is asked about first.
+                if plan.new_rows > 50 {
+                    pending_paste.set(Some(plan));
+                } else {
+                    run_paste(state, plan, toasts).await;
+                }
+            }
+        });
+    });
     let Some(data) = (state.data)() else {
         return rsx! { p { class: "grid-loading", "Loading…" } };
     };
@@ -46,8 +79,32 @@ pub fn Grid() -> Element {
         let key = e.key();
         if let Some(nav) = nav_for(&key, cmd, m.shift()) {
             e.prevent_default();
-            cursor.go(state, nav);
+            // Shift+arrows grow the selection; Shift+Tab is just Tab backwards.
+            let extend = m.shift() && !matches!(nav, Nav::TabNext | Nav::TabPrev);
+            cursor.go(state, nav, extend);
             return;
+        }
+        if cmd {
+            if let Key::Character(c) = &key {
+                match c.to_lowercase().as_str() {
+                    "a" => {
+                        e.prevent_default();
+                        cursor.select_all(state);
+                        return;
+                    }
+                    "c" | "x" => {
+                        e.prevent_default();
+                        copy_range(state, cursor, toasts, c.eq_ignore_ascii_case("x"));
+                        return;
+                    }
+                    "z" => {
+                        e.prevent_default();
+                        if m.shift() { state.redo_last() } else { state.undo_last() }
+                        return;
+                    }
+                    _ => {}
+                }
+            }
         }
         let Some(pos) = cursor.current(state) else { return };
         let found = state.data.peek().as_ref().and_then(|d| {
@@ -75,6 +132,10 @@ pub fn Grid() -> Element {
                 Kind::Toggle => save(CellValue::Bool(!value.as_bool())),
                 _ => {}
             },
+            Key::Delete | Key::Backspace if cursor.anchor.peek().is_some() => {
+                e.prevent_default();
+                clear_range(state, cursor);
+            }
             Key::Delete | Key::Backspace if kind != Kind::ReadOnly => {
                 e.prevent_default();
                 save(if kind == Kind::Toggle { CellValue::Bool(false) } else { CellValue::Null });
@@ -105,6 +166,7 @@ pub fn Grid() -> Element {
 
     rsx! {
         TableWrapper {
+            id: "tg-scroll",
             class: "tg-scroll",
             onkeydown: on_keydown,
             onmounted: move |e: MountedEvent| {
@@ -180,7 +242,7 @@ pub fn Grid() -> Element {
                                     },
                                 }
                             }
-                            for field in fields.iter().cloned() {
+                            for (j, field) in fields.iter().cloned().enumerate() {
                                 TableCell {
                                     key: "{field.id}",
                                     class: if field.is_primary { "tg-cell tg-primary tg-frozen" } else { "tg-cell" },
@@ -189,6 +251,8 @@ pub fn Grid() -> Element {
                                         record_id: record.id.clone(),
                                         value: record.cells.get(&field.id).cloned().unwrap_or(CellValue::Null),
                                         field,
+                                        row: i,
+                                        col: j,
                                     }
                                 }
                             }
@@ -197,6 +261,20 @@ pub fn Grid() -> Element {
                     }
                     AddRow { table_id, columns: fields.len() }
                 }
+            }
+        }
+        if let Some(n) = pending_paste.read().as_ref().map(|p| p.new_rows) {
+            ConfirmDialog {
+                title: "Paste",
+                message: format!("This paste adds {n} new records. Paste anyway?"),
+                confirm_label: "Paste",
+                on_close: move |_| pending_paste.set(None),
+                on_confirm: move |_| {
+                    let plan = pending_paste.write().take();
+                    if let Some(plan) = plan {
+                        state.spawn(async move { run_paste(state, plan, toasts).await });
+                    }
+                },
             }
         }
     }

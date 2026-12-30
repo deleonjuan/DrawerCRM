@@ -146,3 +146,17 @@ pub fn copy_links(c: &Connection, field: &FieldRow, old: &str, new: &str) -> App
     }
     Ok(())
 }
+
+/// Records of the field's linked table whose title is one of `titles` (case-insensitive); the
+/// titles with no match come back separately.
+pub fn resolve_titles(c: &Connection, field: &FieldRow, titles: &[String]) -> AppResult<(Vec<LinkRef>, Vec<String>)> {
+    let t = target(c, field)?;
+    let (mut found, mut unknown) = (Vec::new(), Vec::new());
+    for title in titles.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        match record_repo::id_by_title(c, &t.table.db_table_name, &t.title_col, title)? {
+            Some(id) => found.push(LinkRef { id, title: title.to_string() }),
+            None => unknown.push(title.to_string()),
+        }
+    }
+    Ok((found, unknown))
+}

@@ -33,6 +33,9 @@ pub struct TableState {
     pub data: Signal<Option<TableData>>,
     /// The record open in the side panel (highlighted in the grid).
     pub expanded: Signal<Option<String>>,
+    /// What can be undone and redone in the grid (see `use_undo`).
+    pub undo: Signal<Vec<super::use_undo::Action>>,
+    pub redo: Signal<Vec<super::use_undo::Action>>,
     pub error: Signal<Option<String>>,
     /// Ids of the records ticked in the grid.
     pub selected: Signal<HashSet<String>>,
@@ -77,13 +80,15 @@ pub fn use_table(table_id: String) -> TableState {
     });
     let selected = use_signal(HashSet::new);
     let expanded = use_signal(|| None);
+    let undo = use_signal(Vec::new);
+    let redo = use_signal(Vec::new);
     let search = use_signal(String::new);
     let reload_seq = use_signal(|| 0);
     let filter_saves = use_save_queue();
     let sort_saves = use_save_queue();
     let width_saves = use_save_queue();
     let owner = current_scope_id();
-    use_context_provider(|| TableState { data, expanded, error, selected, search, reload_seq, filter_saves, sort_saves, width_saves, owner })
+    use_context_provider(|| TableState { data, expanded, undo, redo, error, selected, search, reload_seq, filter_saves, sort_saves, width_saves, owner })
 }
 
 /// Two handles are the same table's state when they share its data (lets it be a component prop).
@@ -110,7 +115,7 @@ impl TableState {
         self.data.peek().as_ref().map(|d| d.view.id.clone())
     }
 
-    fn table_id(&self) -> Option<String> {
+    pub(super) fn table_id(&self) -> Option<String> {
         self.data.peek().as_ref().map(|d| d.table.id.clone())
     }
 
