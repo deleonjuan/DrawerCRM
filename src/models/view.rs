@@ -330,6 +330,12 @@ pub struct SortItem {
     pub order: SortOrder,
 }
 
+/// Most fields a view can group by.
+pub const MAX_GROUP_LEVELS: usize = 3;
+
+/// A field the view's records are grouped by (same shape as a sort item).
+pub type GroupItem = SortItem;
+
 /// Per-column settings in a view (Teable's `columnMeta`). Width and order can join later.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ColumnMeta {
@@ -347,6 +353,9 @@ pub struct ViewDto {
     pub name: String,
     pub filter: Option<FilterGroup>,
     pub sort: Vec<SortItem>,
+    /// Up to `MAX_GROUPS` fields, outermost first; empty = no grouping.
+    #[serde(default)]
+    pub group: Vec<GroupItem>,
     /// Keyed by field id.
     pub column_meta: HashMap<String, ColumnMeta>,
 }

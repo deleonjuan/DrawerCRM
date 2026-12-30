@@ -73,18 +73,21 @@ pub fn build(view: &ViewDto, fields: &[FieldRow], search: Option<&str>, table: &
 
     // ponytail: SQLite's lower() and NOCASE only fold ASCII; add ICU or a folded shadow column if
     // accented text needs case-insensitive matching.
-    let mut order: Vec<String> = view
-        .sort
-        .iter()
-        .filter_map(|s| {
-            let f = fields.iter().find(|f| f.dto.id == s.field_id)?;
-            let dir = match s.order {
-                SortOrder::Asc => "ASC",
-                SortOrder::Desc => "DESC",
-            };
-            Some(format!("{} {dir}", sort_expr(f, &ctx)))
-        })
-        .collect();
+    // Group fields come first so every group is contiguous, empties leading ("(Empty)" is the first
+    // group); then the view's own sort.
+    let dir = |o: SortOrder| if o == SortOrder::Asc { "ASC" } else { "DESC" };
+    let mut order: Vec<String> = Vec::new();
+    for g in &view.group {
+        if let Some(f) = fields.iter().find(|f| f.dto.id == g.field_id) {
+            let e = sort_expr(f, &ctx);
+            order.push(format!("({e}) IS NULL DESC"));
+            order.push(format!("{e} {}", dir(g.order)));
+        }
+    }
+    order.extend(view.sort.iter().filter_map(|s| {
+        let f = fields.iter().find(|f| f.dto.id == s.field_id)?;
+        Some(format!("{} {}", sort_expr(f, &ctx), dir(s.order)))
+    }));
     order.push("__auto_number".into());
     RecordQuery { where_sql, params, order_sql: format!("ORDER BY {}", order.join(", ")) }
 }

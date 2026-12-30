@@ -118,7 +118,7 @@ pub fn plan_paste(state: TableState, cursor: GridCursor, text: &str) -> Option<P
     let (all_rows, all_cols): (Vec<String>, Vec<String>) = {
         let data = state.data.peek();
         let d = data.as_ref()?;
-        (d.records.iter().map(|r| r.id.clone()).collect(), d.visible_fields().iter().map(|f| f.id.clone()).collect())
+        (state.visible_record_ids(), d.visible_fields().iter().map(|f| f.id.clone()).collect())
     };
     let (h, w) = (rows.len(), rows.iter().map(Vec::len).max().unwrap_or(0));
     let col_end = (range.col0 + w).min(all_cols.len());

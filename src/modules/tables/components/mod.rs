@@ -8,6 +8,7 @@ mod grid;
 mod grid_actions;
 mod grid_cursor;
 mod grid_keys;
+mod group_header;
 mod record_panel;
 mod link_cell;
 mod select_cell;

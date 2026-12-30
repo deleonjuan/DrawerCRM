@@ -5,6 +5,7 @@ mod filter_condition_row;
 mod filter_draft;
 mod filter_group_items;
 mod filter_menu;
+mod group_menu;
 mod header_actions;
 mod hide_fields_menu;
 mod menu_search;

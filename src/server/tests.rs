@@ -1408,7 +1408,7 @@ mod trash {
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM \"t_{}\"", f.cos.id)), 2);
 
         // A database from before the trash: record tables get the new columns.
-        f.c.execute_batch(&format!("ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_time; ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_batch; PRAGMA user_version = 5;", f.cos.id)).unwrap();
+        f.c.execute_batch(&format!("ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_time; ALTER TABLE \"t_{0}\" DROP COLUMN __deleted_batch; ALTER TABLE view DROP COLUMN \"group\"; PRAGMA user_version = 5;", f.cos.id)).unwrap();
         crate::server::db::migrate::run(&mut f.c).unwrap();
         assert_eq!(count(&f.c, &format!("SELECT COUNT(*) FROM pragma_table_info('t_{}') WHERE name = '__deleted_time'", f.cos.id)), 1);
     }
@@ -1561,5 +1561,74 @@ mod paste {
         let t = tr::trash_records(&mut f.c, &f.t.id, vec![f.recs[0].clone()]).unwrap();
         tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
         tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
+    }
+}
+
+mod group_by {
+    use super::setup;
+    use crate::models::{CellValue as V, Choice, FieldOptions as O, FieldType as T, GroupItem, SortOrder};
+    use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, view_service};
+
+    fn names(c: &rusqlite::Connection, t: &crate::models::TableDto) -> Vec<String> {
+        rs::list_records(c, &t.id, 0, 20, None).unwrap().iter().map(|r| r.cells[&t.fields[0].id].as_text().to_string()).collect()
+    }
+
+    #[test]
+    fn grouping_orders_by_group_first_empties_first_and_validates() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "blue".into() };
+        let stage = fs::create_field(&mut c, &t.id, Some("Stage".into()), T::SingleSelect, Some(O::Select { choices: vec![ch("Open"), ch("Won")] })).unwrap();
+        let long = fs::create_field(&mut c, &t.id, Some("Notes".into()), T::LongText, None).unwrap();
+        let recs: Vec<String> = rs::list_records(&c, &t.id, 0, 10, None).unwrap().into_iter().map(|r| r.id).collect();
+        let (open, won) = (stage.choices()[0].id.clone(), stage.choices()[1].id.clone());
+        // a: Won, b: (none), c: Open
+        for (r, n, s) in [(&recs[0], "a", Some(&won)), (&recs[1], "b", None), (&recs[2], "c", Some(&open))] {
+            rs::update_cell(&c, &t.id, r, &t.fields[0].id, V::Text(n.into())).unwrap();
+            if let Some(s) = s {
+                rs::update_cell(&c, &t.id, r, &stage.id, V::Select(vec![s.clone()])).unwrap();
+            }
+        }
+        let view = view_service::default_view(&c, &t.id).unwrap().id;
+        let group = |f: &str, order| GroupItem { field_id: f.into(), order };
+        view_service::set_group(&c, &view, vec![group(&stage.id, SortOrder::Asc)]).unwrap();
+        assert_eq!(names(&c, &t), ["b", "c", "a"]); // empty first, then Open, then Won (choice order)
+        view_service::set_group(&c, &view, vec![group(&stage.id, SortOrder::Desc)]).unwrap();
+        assert_eq!(names(&c, &t), ["b", "a", "c"]);
+        assert_eq!(view_service::default_view(&c, &t.id).unwrap().group.len(), 1); // saved with the view
+
+        // The group comes before the view's own sort.
+        view_service::set_sort(&c, &view, vec![group(&t.fields[0].id, SortOrder::Desc)]).unwrap();
+        view_service::set_group(&c, &view, vec![group(&stage.id, SortOrder::Asc)]).unwrap();
+        assert_eq!(names(&c, &t), ["b", "c", "a"]);
+
+        // Validation: duplicates, too many, not groupable, unknown field.
+        assert!(view_service::set_group(&c, &view, vec![group(&stage.id, SortOrder::Asc), group(&stage.id, SortOrder::Asc)]).is_err());
+        assert!(view_service::set_group(&c, &view, vec![group(&long.id, SortOrder::Asc)]).is_err());
+        assert!(view_service::set_group(&c, &view, vec![group("fldNope", SortOrder::Asc)]).is_err());
+        let many: Vec<GroupItem> = (0..4).map(|i| group(&format!("f{i}"), SortOrder::Asc)).collect();
+        assert!(view_service::set_group(&c, &view, many).is_err());
+
+        // A field going away, or becoming something that can't group, leaves the grouping.
+        fs::update_field(&mut c, &stage.id, None, Some(T::LongText), None).unwrap();
+        assert!(view_service::default_view(&c, &t.id).unwrap().group.is_empty());
+        view_service::set_group(&c, &view, vec![group(&t.fields[0].id, SortOrder::Asc)]).unwrap();
+        let extra = fs::create_field(&mut c, &t.id, None, T::Number, None).unwrap();
+        view_service::set_group(&c, &view, vec![group(&extra.id, SortOrder::Asc)]).unwrap();
+        crate::server::services::trash_service::trash_field(&mut c, &extra.id).unwrap();
+        assert!(view_service::default_view(&c, &t.id).unwrap().group.iter().all(|g| g.field_id != extra.id));
+    }
+
+    #[test]
+    fn a_record_can_start_with_the_groups_values() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        let n = fs::create_field(&mut c, &t.id, Some("N".into()), T::Number, None).unwrap();
+        let r = rs::create_record_with(&mut c, &t.id, vec![(n.id.clone(), V::Number(4.0))]).unwrap();
+        assert_eq!(r.cells[&n.id], V::Number(4.0));
+        // All or nothing: a bad value leaves no record behind.
+        let before = rs::list_records(&c, &t.id, 0, 20, None).unwrap().len();
+        assert!(rs::create_record_with(&mut c, &t.id, vec![(n.id.clone(), V::Text("x".into()))]).is_err());
+        assert_eq!(rs::list_records(&c, &t.id, 0, 20, None).unwrap().len(), before);
     }
 }

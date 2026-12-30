@@ -86,7 +86,7 @@ struct Layout {
 fn layout(state: TableState, active: Option<&CellPos>) -> Layout {
     let data = state.data.peek();
     let Some(d) = data.as_ref() else { return Layout { rows: vec![], cols: vec![], at: None } };
-    let rows: Vec<String> = d.records.iter().map(|r| r.id.clone()).collect();
+    let rows: Vec<String> = state.visible_record_ids();
     let cols: Vec<String> = d.visible_fields().iter().map(|f| f.id.clone()).collect();
     let at = active.and_then(|p| Some((rows.iter().position(|r| *r == p.record_id)?, cols.iter().position(|c| *c == p.field_id)?)));
     Layout { rows, cols, at }

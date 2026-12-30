@@ -15,6 +15,8 @@ use crate::components::ui::table::{Table, TableBody, TableCell, TableHead, Table
 use crate::models::CellValue;
 use crate::modules::tables::constants::{ADD_COL_PX, FIELD_COL_PX, INDEX_COL_PX};
 use super::column_header::provide_header_drag;
+use super::group_header::GroupHeaderRow;
+use crate::modules::tables::helpers::groups::GridRow;
 use crate::modules::tables::helpers::grid_width_px;
 use crate::modules::tables::hooks::use_table_state;
 
@@ -65,6 +67,19 @@ pub fn Grid() -> Element {
     let expanded = (state.expanded)();
     let all_ids: Vec<String> = data.records.iter().map(|r| r.id.clone()).collect();
     let fields = data.visible_fields();
+    // Group headers and the records of the groups that are open; each record knows its place among
+    // the rows on show (what the keyboard cursor counts).
+    let collapsed = (state.collapsed)();
+    let mut shown = 0usize;
+    let rows: Vec<(GridRow, usize)> = data
+        .grid_rows(&collapsed)
+        .into_iter()
+        .map(|r| {
+            let at = shown;
+            shown += usize::from(matches!(r, GridRow::Record { .. }));
+            (r, at)
+        })
+        .collect();
     let widths: Vec<u32> =
         fields.iter().map(|f| data.view.column_meta.get(&f.id).and_then(|m| m.width).unwrap_or(FIELD_COL_PX)).collect();
     let width = grid_width_px(&widths);
@@ -216,15 +231,32 @@ pub fn Grid() -> Element {
                     }
                 }
                 TableBody {
-                    for (i, record) in data.records.into_iter().enumerate() {
+                    for (row, vi) in rows {
+                        match row {
+                            GridRow::Header { key, depth, field, value, count, collapsed, path, last_level } => rsx! {
+                                GroupHeaderRow {
+                                    key: "g{key}",
+                                    group_key: key,
+                                    depth,
+                                    field,
+                                    value,
+                                    count,
+                                    collapsed,
+                                    path,
+                                    last_level,
+                                    cols: fields.len() + 2,
+                                    table_id: table_id.clone(),
+                                }
+                            },
+                            GridRow::Record { number, record } => rsx! {
                         TableRow { key: "{record.id}", class: if expanded.as_deref() == Some(record.id.as_str()) { "tg-row is-expanded" } else { "tg-row" },
                             TableCell { class: if selected.contains(&record.id) { "tg-index tg-frozen tg-checked" } else { "tg-index tg-frozen" },
-                                span { class: "tg-rownum", "{i + 1}" }
+                                span { class: "tg-rownum", "{number}" }
                                 button {
                                     class: "tg-expand",
                                     r#type: "button",
                                     title: "Expand record",
-                                    aria_label: "Expand record {i + 1}",
+                                    aria_label: "Expand record {number}",
                                     onclick: {
                                         let (t, r) = (table_id.clone(), record.id.clone());
                                         move |_| open_record(drawer, t.clone(), r.clone(), Some(state))
@@ -234,7 +266,7 @@ pub fn Grid() -> Element {
                                 input {
                                     r#type: "checkbox",
                                     class: "tg-select",
-                                    aria_label: "Select record {i + 1}",
+                                    aria_label: "Select record {number}",
                                     checked: selected.contains(&record.id),
                                     onchange: {
                                         let id = record.id.clone();
@@ -251,12 +283,14 @@ pub fn Grid() -> Element {
                                         record_id: record.id.clone(),
                                         value: record.cells.get(&field.id).cloned().unwrap_or(CellValue::Null),
                                         field,
-                                        row: i,
+                                        row: vi,
                                         col: j,
                                     }
                                 }
                             }
                             TableCell { class: "tg-add-col" }
+                        }
+                            },
                         }
                     }
                     AddRow { table_id, columns: fields.len() }

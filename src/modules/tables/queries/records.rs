@@ -21,6 +21,12 @@ pub async fn create_record(table_id: String) -> Result<RecordDto, ServerFnError>
     crate::server::db::run(move |c| crate::server::services::record_service::create_record(c, &table_id)).await
 }
 
+/// A new record with these cells set (for "+" inside a group).
+#[post("/api/table/{table_id}/record-with")]
+pub async fn create_record_with(table_id: String, cells: Vec<(String, CellValue)>) -> Result<RecordDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::record_service::create_record_with(c, &table_id, cells)).await
+}
+
 /// Returns the value as stored (the server normalises it).
 #[put("/api/table/{table_id}/record/{record_id}")]
 pub async fn update_cell(table_id: String, record_id: String, field_id: String, value: CellValue) -> Result<CellValue, ServerFnError> {

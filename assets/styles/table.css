@@ -154,3 +154,13 @@
 .tg-hit.in-range { background: rgba(10,132,255,.16); }
 .tg-scroll { user-select: none; -webkit-user-select: none; }
 .tg-scroll input, .tg-scroll textarea { user-select: text; -webkit-user-select: text; }
+
+/* Group headers (components/group_header.rs) */
+.tg-group-row td { height: 38px; padding: 0; background: #242427; border-bottom: 1px solid var(--tg-line); }
+.tg-group { position: sticky; left: 0; display: inline-flex; align-items: center; gap: 10px; height: 38px; max-width: 100%; }
+.tg-group-toggle, .tg-group-add { display: inline-flex; width: 22px; height: 22px; padding: 3px; border: 0; border-radius: 6px; background: none; color: rgba(255,255,255,.6); cursor: pointer; }
+.tg-group-toggle:hover, .tg-group-add:hover { background: rgba(255,255,255,.12); color: #fff; }
+.tg-group-field { font-size: 12px; color: rgba(255,255,255,.5); }
+.tg-group-value { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.tg-group-empty { font-weight: 400; color: rgba(255,255,255,.45); }
+.tg-group-count { min-width: 22px; padding: 0 7px; border-radius: 10px; background: rgba(255,255,255,.1); font-size: 12px; line-height: 20px; text-align: center; color: rgba(255,255,255,.75); }

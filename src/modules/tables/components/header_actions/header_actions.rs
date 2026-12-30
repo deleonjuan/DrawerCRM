@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use super::add_record_button::AddRecordButton;
 use super::filter_menu::FilterMenu;
+use super::group_menu::GroupMenu;
 use super::hide_fields_menu::HideFieldsMenu;
 use super::sort_menu::SortMenu;
 use super::selection_bar::SelectionBar;
@@ -23,6 +24,7 @@ pub fn TableHeaderActions() -> Element {
         ButtonGroup { label: "View options",
             HideFieldsMenu {}
             FilterMenu {}
+            GroupMenu {}
             SortMenu {}
         }
         SelectionBar { table_id }

@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use super::require_table;
-use crate::models::{FieldDto, FilterGroup, FilterItem, FilterOperator, SortItem, ViewDto, MAX_COLUMN_PX, MIN_COLUMN_PX};
-use crate::server::constants::{MAX_FILTER_CONDITIONS, MAX_FILTER_DEPTH, MAX_SORTS, MAX_TEXT_CHARS};
+use crate::models::{FieldDto, FilterGroup, FilterItem, FilterOperator, GroupItem, SortItem, ViewDto, MAX_COLUMN_PX, MIN_COLUMN_PX};
+use crate::server::constants::{MAX_FILTER_CONDITIONS, MAX_FILTER_DEPTH, MAX_GROUPS, MAX_SORTS, MAX_TEXT_CHARS};
 use crate::server::repos::field_repo::{self, FieldRow};
 use crate::server::repos::view_repo;
 use crate::server::{AppError, AppResult};
@@ -71,6 +71,27 @@ pub fn set_filter(c: &Connection, view_id: &str, filter: Option<FilterGroup>) ->
     Ok(view)
 }
 
+/// Group the records by up to `MAX_GROUPS` fields (the query orders by them first).
+pub fn set_group(c: &Connection, view_id: &str, group: Vec<GroupItem>) -> AppResult<ViewDto> {
+    let (mut view, fields) = require_view(c, view_id)?;
+    if group.len() > MAX_GROUPS {
+        return Err(AppError::Invalid(format!("You can group by at most {MAX_GROUPS} fields")));
+    }
+    let mut seen = HashSet::new();
+    for g in &group {
+        let f = field(&fields, &g.field_id)?;
+        if !f.dto.field_type.is_groupable() {
+            return Err(AppError::Invalid(format!("{} can't be used to group", f.dto.name)));
+        }
+        if !seen.insert(g.field_id.as_str()) {
+            return Err(AppError::Invalid("Each field can only be grouped once".into()));
+        }
+    }
+    view.group = group;
+    view_repo::save(c, &view)?;
+    Ok(view)
+}
+
 pub fn set_sort(c: &Connection, view_id: &str, sort: Vec<SortItem>) -> AppResult<ViewDto> {
     let (mut view, fields) = require_view(c, view_id)?;
     if sort.len() > MAX_SORTS {
@@ -118,6 +139,9 @@ pub fn prune_field(c: &Connection, f: &FieldDto, type_changed: bool) -> AppResul
         g.items.retain(|i| !matches!(i, FilterItem::Group(g) if g.items.is_empty()));
     }
     let mut view = default_view(c, &f.table_id)?;
+    if !f.field_type.is_groupable() {
+        view.group.retain(|g| g.field_id != f.id);
+    }
     if let Some(g) = &mut view.filter {
         prune(g, f, type_changed);
         if g.items.is_empty() {
@@ -156,6 +180,7 @@ pub fn remove_field_refs(c: &Connection, table_id: &str, field_id: &str) -> AppR
         }
     }
     view.sort.retain(|s| s.field_id != field_id);
+    view.group.retain(|g| g.field_id != field_id);
     view.column_meta.remove(field_id);
     view_repo::save(c, &view)?;
     Ok(())

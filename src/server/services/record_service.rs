@@ -62,6 +62,21 @@ pub fn create_record(c: &Connection, table_id: &str) -> AppResult<RecordDto> {
     fetch_records(c, table_id, &t.db_table_name, &[id])?.pop().ok_or(AppError::NotFound("record"))
 }
 
+/// A new record with some cells already set (a record added inside a group starts with the group's
+/// values). All or nothing.
+pub fn create_record_with(c: &mut Connection, table_id: &str, cells: Vec<(String, CellValue)>) -> AppResult<RecordDto> {
+    let t = require_table(c, table_id)?;
+    let fields = field_repo::list(c, table_id)?;
+    let tx = c.transaction()?;
+    let (id, _) = record_repo::insert(&tx, &t.db_table_name)?;
+    for (field_id, value) in cells {
+        let field = fields.iter().find(|f| f.dto.id == field_id).ok_or(AppError::NotFound("field"))?;
+        write_cell(&tx, &t, field, &id, value)?;
+    }
+    tx.commit()?;
+    fetch_records(c, table_id, &t.db_table_name, &[id])?.pop().ok_or(AppError::NotFound("record"))
+}
+
 /// Writes one cell after checking the field belongs to the table and the value fits its type.
 /// Returns the value as stored.
 pub fn update_cell(

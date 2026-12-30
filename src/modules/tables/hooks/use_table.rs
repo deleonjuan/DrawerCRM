@@ -4,11 +4,12 @@ use dioxus::core::{current_scope_id, Runtime, ScopeId};
 use dioxus::prelude::*;
 
 use crate::components::toast::use_toasts;
-use crate::models::{CellValue, FieldDto, FilterGroup, RecordDto, SortItem, TableDto, ViewDto};
+use crate::models::{CellValue, FieldDto, FilterGroup, GroupItem, RecordDto, SortItem, TableDto, ViewDto};
+use crate::modules::tables::helpers::groups::{all_group_keys, build_rows, GridRow};
 use crate::modules::tables::constants::PAGE_SIZE;
 use crate::utils::save_queue::{use_save_queue, SaveQueue};
 use crate::modules::tables::queries::{
-    get_table, get_view, list_records, set_column_width, set_fields_hidden, set_view_filter, set_view_sort,
+    get_table, get_view, list_records, set_column_width, set_fields_hidden, set_view_filter, set_view_group, set_view_sort,
 };
 
 #[derive(Clone, PartialEq)]
@@ -20,6 +21,16 @@ pub struct TableData {
 }
 
 impl TableData {
+    /// The fields the view groups by, outermost first.
+    pub fn group_fields(&self) -> Vec<FieldDto> {
+        self.view.group.iter().filter_map(|g| self.table.fields.iter().find(|f| f.id == g.field_id).cloned()).collect()
+    }
+
+    /// What the grid shows: group headers and the records of groups that aren't collapsed.
+    pub fn grid_rows(&self, collapsed: &HashSet<String>) -> Vec<GridRow> {
+        build_rows(&self.records, &self.group_fields(), collapsed)
+    }
+
     /// Columns the grid shows: every field the view doesn't hide (the primary is never hidden).
     pub fn visible_fields(&self) -> Vec<FieldDto> {
         self.table.fields.iter().filter(|f| f.is_primary || !self.view.is_hidden(&f.id)).cloned().collect()
@@ -46,6 +57,9 @@ pub struct TableState {
     /// Filter and sort replace the whole setting, so they're saved in order, newest wins.
     filter_saves: SaveQueue<Option<FilterGroup>>,
     sort_saves: SaveQueue<Vec<SortItem>>,
+    group_saves: SaveQueue<Vec<GroupItem>>,
+    /// Keys of the collapsed groups (not saved).
+    pub collapsed: Signal<HashSet<String>>,
     /// Last column resized wins (resizes are one at a time, at mouse-up).
     width_saves: SaveQueue<(String, u32)>,
     /// The table page's scope: background work runs here, so it isn't cancelled when the
@@ -87,8 +101,10 @@ pub fn use_table(table_id: String) -> TableState {
     let filter_saves = use_save_queue();
     let sort_saves = use_save_queue();
     let width_saves = use_save_queue();
+    let group_saves = use_save_queue();
+    let collapsed = use_signal(HashSet::new);
     let owner = current_scope_id();
-    use_context_provider(|| TableState { data, expanded, undo, redo, error, selected, search, reload_seq, filter_saves, sort_saves, width_saves, owner })
+    use_context_provider(|| TableState { data, expanded, undo, redo, error, selected, search, reload_seq, filter_saves, sort_saves, group_saves, collapsed, width_saves, owner })
 }
 
 /// Two handles are the same table's state when they share its data (lets it be a component prop).
@@ -173,6 +189,46 @@ impl TableState {
             let view_id = view_id.clone();
             async move { self.apply_view(set_view_filter(view_id, f).await, true).await }
         });
+    }
+
+    /// Save the grouping (queued like the sort) and reload the rows.
+    pub fn set_group(self, group: Vec<GroupItem>) {
+        let Some(view_id) = self.view_id() else { return };
+        self.group_saves.save(group, move |g| {
+            let view_id = view_id.clone();
+            async move { self.apply_view(set_view_group(view_id, g).await, true).await }
+        });
+    }
+
+    pub fn toggle_collapsed(mut self, key: &str) {
+        let mut c = self.collapsed.write();
+        if !c.remove(key) {
+            c.insert(key.to_string());
+        }
+    }
+
+    /// Collapse every group, or open them all.
+    pub fn collapse_all(mut self, collapse: bool) {
+        let keys = self.data.peek().as_ref().map(|d| all_group_keys(&d.records, &d.group_fields())).unwrap_or_default();
+        let mut c = self.collapsed.write();
+        if collapse {
+            c.extend(keys);
+        } else {
+            c.clear();
+        }
+    }
+
+    /// Ids of the records on show (those in collapsed groups are not), in order: what the keyboard moves over.
+    pub fn visible_record_ids(&self) -> Vec<String> {
+        let data = self.data.peek();
+        let Some(d) = data.as_ref() else { return vec![] };
+        d.grid_rows(&self.collapsed.peek())
+            .into_iter()
+            .filter_map(|r| match r {
+                GridRow::Record { record, .. } => Some(record.id),
+                GridRow::Header { .. } => None,
+            })
+            .collect()
     }
 
     /// Save the sort (queued: see `sort_saves`) and reload the rows.

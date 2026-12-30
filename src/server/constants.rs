@@ -24,3 +24,4 @@ pub const CHOICE_ID_PREFIX: &str = "cho";
 pub const TRASH_RETENTION_DAYS: u32 = 30;
 /// Most cells one paste or batch edit may touch.
 pub const MAX_PASTE_CELLS: usize = 10_000;
+pub const MAX_GROUPS: usize = crate::models::MAX_GROUP_LEVELS;

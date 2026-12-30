@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::models::{FilterGroup, SortItem, ViewDto};
+use crate::models::{FilterGroup, GroupItem, SortItem, ViewDto};
 
 #[get("/api/table/{table_id}/view")]
 pub async fn get_view(table_id: String) -> Result<ViewDto, ServerFnError> {
@@ -26,4 +26,10 @@ pub async fn set_fields_hidden(view_id: String, field_ids: Vec<String>, hidden: 
 #[put("/api/view/{view_id}/column/{field_id}/width")]
 pub async fn set_column_width(view_id: String, field_id: String, width: u32) -> Result<ViewDto, ServerFnError> {
     crate::server::db::run(move |c| crate::server::services::view_service::set_column_width(c, &view_id, &field_id, width)).await
+}
+
+/// Group by these fields (empty clears the grouping).
+#[put("/api/view/{view_id}/group")]
+pub async fn set_view_group(view_id: String, group: Vec<GroupItem>) -> Result<ViewDto, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::view_service::set_group(c, &view_id, group)).await
 }

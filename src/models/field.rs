@@ -133,6 +133,11 @@ impl FieldType {
         matches!(self, FieldType::Date | FieldType::CreatedTime | FieldType::LastModifiedTime)
     }
 
+    /// Can a view group by it? Everything but long text and lookups (several values per cell).
+    pub fn is_groupable(self) -> bool {
+        !matches!(self, FieldType::LongText | FieldType::Lookup)
+    }
+
     /// Stored and compared as text (case-insensitively).
     pub fn is_text(self) -> bool {
         matches!(
