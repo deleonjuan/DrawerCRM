@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
-use super::components::{provide_views, Grid, TableHeaderActions, ViewSwitcher};
+use super::components::{provide_views, Grid, KanbanBoard, TableHeaderActions, ViewSwitcher};
+use crate::models::ViewType;
 use super::hooks::use_table;
 use super::queries::{get_last_view, visit_view};
 use crate::components::ui::alert::{Alert, AlertDescription, AlertVariant};
@@ -60,6 +61,7 @@ fn TableView(base_id: String, table_id: String, view_id: String) -> Element {
             let _ = visit_view(visited).await;
         })
     });
+    let kanban = state.data.read().as_ref().is_some_and(|d| d.view.view_type == ViewType::Kanban);
     let tree = use_node_tree();
     // From the sidebar tree, so a rename there updates the header too.
     let title = tree
@@ -78,7 +80,7 @@ fn TableView(base_id: String, table_id: String, view_id: String) -> Element {
                         }
                     }
                 }
-                Grid {}
+                if kanban { KanbanBoard {} } else { Grid {} }
             }
         }
     }

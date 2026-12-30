@@ -1644,13 +1644,13 @@ mod view_options {
         let t = ts::create_table(&mut c, &base, None, None).unwrap();
         let view = view_service::default_view(&c, &t.id).unwrap();
         // A view that never had options: short rows, only the primary field frozen.
-        assert_eq!(view.options, ViewOptions { row_height: RowHeight::Short, frozen_count: 1 });
-        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Tall, frozen_count: 3 }).unwrap();
+        assert_eq!(view.options, ViewOptions { row_height: RowHeight::Short, frozen_count: 1, stack_field_id: None });
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Tall, frozen_count: 3, stack_field_id: None }).unwrap();
         assert_eq!((v.options.row_height, v.options.frozen_count), (RowHeight::Tall, 3));
         assert_eq!(view_service::default_view(&c, &t.id).unwrap().options, v.options); // saved
-        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Short, frozen_count: 0 }).unwrap();
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Short, frozen_count: 0, stack_field_id: None }).unwrap();
         assert_eq!(v.options.frozen_count, 1);
-        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::ExtraTall, frozen_count: 99 }).unwrap();
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::ExtraTall, frozen_count: 99, stack_field_id: None }).unwrap();
         assert_eq!(v.options.frozen_count, crate::models::MAX_FROZEN);
         // Saving a filter or sort leaves them alone.
         view_service::set_sort(&c, &view.id, vec![]).unwrap();
@@ -1752,5 +1752,50 @@ mod many_views {
         for v in [&v1, &v2] {
             assert!(vs::get_view(&c, v).unwrap().sort.is_empty());
         }
+    }
+}
+
+mod kanban {
+    use super::setup;
+    use crate::models::{Choice, FieldOptions as O, FieldType as T, ViewOptions, ViewType};
+    use crate::server::services::{field_service as fs, table_service as ts, trash_service, view_service as vs};
+
+    #[test]
+    fn a_board_is_stacked_by_a_single_select() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        // No select yet: the board starts without a stack field.
+        let empty = vs::create_view(&c, &t.id, None, ViewType::Kanban).unwrap();
+        assert_eq!((empty.name.as_str(), empty.view_type, empty.options.stack_field_id.clone()), ("Kanban view", ViewType::Kanban, None));
+        let ch = |n: &str| Choice { id: String::new(), name: n.into(), color: "blue".into() };
+        let stage = fs::create_field(&mut c, &t.id, Some("Stage".into()), T::SingleSelect, Some(O::Select { choices: vec![ch("Open"), ch("Won")] })).unwrap();
+        let tags = fs::create_field(&mut c, &t.id, Some("Tags".into()), T::MultipleSelect, None).unwrap();
+        let board = vs::create_view(&c, &t.id, None, ViewType::Kanban).unwrap();
+        assert_eq!(board.name, "Kanban view 2");
+        assert_eq!(board.options.stack_field_id.as_deref(), Some(stage.id.as_str())); // the first single select
+
+        // Only a single select can stack; a copy of the view keeps its stack field.
+        let bad = ViewOptions { stack_field_id: Some(tags.id.clone()), ..board.options.clone() };
+        assert!(vs::set_options(&c, &board.id, bad).is_err());
+        let bad = ViewOptions { stack_field_id: Some(t.fields[0].id.clone()), ..board.options.clone() };
+        assert!(vs::set_options(&c, &board.id, bad).is_err());
+        let copy = vs::duplicate_view(&c, &board.id).unwrap();
+        assert_eq!(copy.options.stack_field_id, board.options.stack_field_id);
+
+        // A table copy remaps the stack field to the copy's own.
+        let table_copy = ts::duplicate_table(&mut c, &t.id, false).unwrap();
+        let new_stage = table_copy.fields.iter().find(|f| f.name == "Stage").unwrap().id.clone();
+        let copied: Vec<_> = vs::list_views(&c, &table_copy.id).unwrap();
+        let kanban = copied.iter().filter(|v| v.view_type == ViewType::Kanban).map(|v| vs::get_view(&c, &v.id).unwrap()).collect::<Vec<_>>();
+        assert!(kanban.iter().any(|v| v.options.stack_field_id.as_deref() == Some(new_stage.as_str())));
+
+        // Changing the field's type, or deleting it, leaves the board without a stack field.
+        fs::update_field(&mut c, &stage.id, None, Some(T::SingleLineText), None).unwrap();
+        assert_eq!(vs::get_view(&c, &board.id).unwrap().options.stack_field_id, None);
+        assert_eq!(vs::get_view(&c, &copy.id).unwrap().options.stack_field_id, None);
+        let again = fs::create_field(&mut c, &t.id, Some("Phase".into()), T::SingleSelect, None).unwrap();
+        vs::set_options(&c, &board.id, ViewOptions { stack_field_id: Some(again.id.clone()), ..Default::default() }).unwrap();
+        trash_service::trash_field(&mut c, &again.id).unwrap();
+        assert_eq!(vs::get_view(&c, &board.id).unwrap().options.stack_field_id, None);
     }
 }

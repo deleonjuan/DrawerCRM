@@ -253,7 +253,7 @@ fn ColumnMenu(
         .as_ref()
         .map(|d| (d.visible_fields().iter().position(|f| f.id == field.id).unwrap_or(0), d.view.options.frozen_count as usize))
         .unwrap_or((0, 1));
-    let options = state.data.peek().as_ref().map(|d| d.view.options).unwrap_or_default();
+    let options = state.data.peek().as_ref().map(|d| d.view.options.clone()).unwrap_or_default();
     // "Unfreeze" on the last frozen column; "Freeze up to this field" on any other that can be.
     let freeze_to = if pos + 1 == frozen {
         (frozen > 1).then_some((1u8, "Unfreeze columns"))
@@ -324,7 +324,7 @@ fn ColumnMenu(
                         class: "tb-option",
                         onclick: move |_| {
                             on_done.call(());
-                            state.set_options(crate::models::ViewOptions { frozen_count: count, ..options });
+                            state.set_options(crate::models::ViewOptions { frozen_count: count, ..options.clone() });
                         },
                         span { class: "tb-btn-icon",
                             if count == 1 {

@@ -198,3 +198,23 @@
 .submenu-flyout { position: absolute; top: -6px; left: calc(100% - 2px); z-index: 70; min-width: 190px; padding: 5px 8px; box-sizing: border-box;
   border-radius: 12px; background: #1c1c1e; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 12px 32px rgba(0,0,0,.5); }
 .submenu-flyout.left { left: auto; right: calc(100% - 2px); }
+
+/* Kanban board (components/kanban_board.rs) */
+.kb-board { flex: 1; min-height: 0; display: flex; align-items: flex-start; gap: 12px; padding: 4px 20px 20px; overflow: auto; }
+.kb-col { flex: 0 0 280px; display: flex; flex-direction: column; max-height: 100%; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid transparent; }
+.kb-col.drop-over { border-color: #0a84ff; background: rgba(10,132,255,.08); }
+.kb-col-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 6px; }
+.kb-add { display: inline-flex; width: 22px; height: 22px; margin-left: auto; padding: 3px; border: 0; border-radius: 6px; background: none; color: rgba(255,255,255,.6); cursor: pointer; }
+.kb-add:hover { background: rgba(255,255,255,.12); color: #fff; }
+.kb-cards { display: flex; flex-direction: column; gap: 8px; min-height: 56px; padding: 6px 8px 10px; overflow-y: auto; }
+.kb-card { padding: 10px 12px; border-radius: 10px; background: #2a2a2d; border: 1px solid rgba(255,255,255,.08); cursor: pointer; }
+.kb-card:hover { border-color: rgba(255,255,255,.2); }
+.kb-card.is-expanded { border-color: #0a84ff; }
+.kb-card-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; word-break: break-word; }
+.kb-card-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 12px; }
+.kb-card-label { color: rgba(255,255,255,.45); }
+.kb-card-value { color: rgba(255,255,255,.85); word-break: break-word; }
+.kb-empty { max-width: 460px; margin: 60px auto; padding: 0 20px; text-align: center; color: rgba(255,255,255,.7); }
+.kb-empty h2 { color: #fff; font-size: 18px; margin: 0 0 8px; }
+.kb-empty-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
+.tb-empty { color: rgba(255,255,255,.5); cursor: default; }

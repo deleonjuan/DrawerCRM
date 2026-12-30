@@ -77,7 +77,7 @@ pub fn insert(c: &Connection, table_id: &str, name: &str, view_type: ViewType, o
         view.sort = src.sort.clone();
         view.group = src.group.clone();
         view.column_meta = src.column_meta.clone();
-        view.options = src.options;
+        view.options = src.options.clone();
         save(c, &view)?;
     }
     Ok(view)

@@ -212,7 +212,7 @@ impl TableState {
         // Show it at once; the saved view replaces it.
         let mut data = self.data;
         if let Some(d) = data.write().as_mut() {
-            d.view.options = options;
+            d.view.options = options.clone();
         }
         self.options_saves.save(options, move |o| {
             let view_id = view_id.clone();

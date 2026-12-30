@@ -337,18 +337,29 @@ pub struct SortItem {
 pub enum ViewType {
     #[default]
     Grid,
+    Kanban,
 }
 
 impl ViewType {
+    /// What a new view of this type is called ("Grid view", "Kanban view"…).
+    pub fn default_name(self) -> &'static str {
+        match self {
+            ViewType::Grid => "Grid view",
+            ViewType::Kanban => "Kanban view",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             ViewType::Grid => "grid",
+            ViewType::Kanban => "kanban",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "grid" => Some(ViewType::Grid),
+            "kanban" => Some(ViewType::Kanban),
             _ => None,
         }
     }
@@ -410,17 +421,19 @@ impl RowHeight {
 pub const MAX_FROZEN: u8 = 5;
 
 /// View-level settings that aren't filter, sort or group (later ones: Kanban stack field…).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ViewOptions {
     pub row_height: RowHeight,
     /// How many of the shown fields stay in place when the grid scrolls sideways (1 = the primary).
     pub frozen_count: u8,
+    /// Kanban: the single select whose choices are the columns.
+    pub stack_field_id: Option<String>,
 }
 
 impl Default for ViewOptions {
     fn default() -> Self {
-        ViewOptions { row_height: RowHeight::Short, frozen_count: 1 }
+        ViewOptions { row_height: RowHeight::Short, frozen_count: 1, stack_field_id: None }
     }
 }
 

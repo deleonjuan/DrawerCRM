@@ -9,7 +9,7 @@ use crate::components::dialog::Dialog;
 use crate::components::icon_button::IconButton;
 use crate::components::popover::Popover;
 use crate::components::submenu::{FlyoutSide, SubMenu};
-use crate::models::{RowHeight, ViewOptions, ViewSummary, ViewType};
+use crate::models::{FieldType, RowHeight, ViewOptions, ViewSummary, ViewType};
 use crate::modules::tables::hooks::use_table_state;
 use crate::modules::tables::queries::{create_view, delete_view, list_views, rename_view};
 use crate::routes::Route;
@@ -54,10 +54,11 @@ impl ViewsCtl {
 fn view_icon(t: ViewType) -> Element {
     match t {
         ViewType::Grid => rsx! { icons::Table2 { class: "icon-svg".to_string() } },
+        ViewType::Kanban => rsx! { icons::SquareKanban { class: "icon-svg".to_string() } },
     }
 }
 
-/// The kinds of view you can add. Only the grid exists; the others show as coming.
+/// The kinds of view you can add: grid and Kanban; the calendar shows as coming.
 /// (There is no form view: it is out of scope.)
 #[component]
 fn NewViewTypes(on_pick: EventHandler<ViewType>) -> Element {
@@ -69,12 +70,16 @@ fn NewViewTypes(on_pick: EventHandler<ViewType>) -> Element {
                     "Grid"
                 }
             }
-            for name in ["Kanban", "Calendar"] {
-                li { key: "{name}",
-                    button { class: "tb-option", disabled: true, title: "Coming soon",
-                        span { class: "tb-btn-icon" }
-                        "{name} · coming soon"
-                    }
+            li {
+                button { class: "tb-option", onclick: move |_| on_pick.call(ViewType::Kanban),
+                    span { class: "tb-btn-icon", {view_icon(ViewType::Kanban)} }
+                    "Kanban"
+                }
+            }
+            li {
+                button { class: "tb-option", disabled: true, title: "Coming soon",
+                    span { class: "tb-btn-icon" }
+                    "Calendar · coming soon"
                 }
             }
         }
@@ -166,7 +171,15 @@ pub fn ViewMoreMenu() -> Element {
     let mut renaming = use_signal(|| false);
     let mut confirm_delete = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
-    let options = state.data.read().as_ref().map(|d| d.view.options).unwrap_or_default();
+    let options = state.data.read().as_ref().map(|d| d.view.options.clone()).unwrap_or_default();
+    let view_type = ctl.current().map(|v| v.view_type).unwrap_or_default();
+    // Fields a board can be stacked by.
+    let stackable: Vec<_> = state
+        .data
+        .read()
+        .as_ref()
+        .map(|d| d.table.fields.iter().filter(|f| f.field_type == FieldType::SingleSelect).cloned().collect())
+        .unwrap_or_default();
     let current = ctl.current();
     let can_delete = ctl.list().len() > 1;
     let name = current.map(|v| v.name).unwrap_or_default();
@@ -184,22 +197,54 @@ pub fn ViewMoreMenu() -> Element {
                     onclick: move |_| open.toggle(),
                 }
             },
-            h4 { class: "tb-menu-title", "Row height" }
-            ul { class: "tb-list",
-                for h in RowHeight::ALL {
-                    li { key: "{h.label()}",
-                        button {
-                            class: "tb-option",
-                            onclick: move |_| {
-                                open.set(false);
-                                state.set_options(ViewOptions { row_height: h, ..options });
-                            },
-                            span { class: "tb-btn-icon",
-                                if h == options.row_height {
-                                    icons::Check { class: "icon-svg".to_string() }
+            if view_type == ViewType::Kanban {
+                h4 { class: "tb-menu-title", "Stack by" }
+                ul { class: "tb-list",
+                    if stackable.is_empty() {
+                        li { span { class: "tb-option tb-empty", "No single select field yet" } }
+                    }
+                    for f in stackable.iter().cloned() {
+                        li { key: "{f.id}",
+                            button {
+                                class: "tb-option",
+                                onclick: {
+                                    let (options, id) = (options.clone(), f.id.clone());
+                                    move |_| {
+                                        open.set(false);
+                                        state.set_options(ViewOptions { stack_field_id: Some(id.clone()), ..options.clone() });
+                                    }
+                                },
+                                span { class: "tb-btn-icon",
+                                    if options.stack_field_id.as_deref() == Some(f.id.as_str()) {
+                                        icons::Check { class: "icon-svg".to_string() }
+                                    }
                                 }
+                                "{f.name}"
                             }
-                            "{h.label()}"
+                        }
+                    }
+                }
+            } else {
+                h4 { class: "tb-menu-title", "Row height" }
+                ul { class: "tb-list",
+                    for h in RowHeight::ALL {
+                        li { key: "{h.label()}",
+                            button {
+                                class: "tb-option",
+                                onclick: {
+                                    let options = options.clone();
+                                    move |_| {
+                                        open.set(false);
+                                        state.set_options(ViewOptions { row_height: h, ..options.clone() });
+                                    }
+                                },
+                                span { class: "tb-btn-icon",
+                                    if h == options.row_height {
+                                        icons::Check { class: "icon-svg".to_string() }
+                                    }
+                                }
+                                "{h.label()}"
+                            }
                         }
                     }
                 }

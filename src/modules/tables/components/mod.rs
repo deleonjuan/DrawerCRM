@@ -6,6 +6,7 @@ mod computed_cell;
 mod add_field_form;
 mod grid;
 mod grid_actions;
+mod kanban_board;
 mod grid_cursor;
 mod grid_keys;
 mod group_header;
@@ -18,5 +19,6 @@ pub(crate) mod view_menu;
 mod header_actions;
 
 pub use grid::Grid;
+pub use kanban_board::KanbanBoard;
 pub use view_menu::{provide_views, ViewSwitcher};
 pub use header_actions::TableHeaderActions;

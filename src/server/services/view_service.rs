@@ -59,10 +59,17 @@ pub fn create_view(c: &Connection, table_id: &str, name: Option<String>, view_ty
     let views = view_repo::list_for_table(c, table_id)?;
     let name = match name {
         Some(n) => validate::name(&n)?,
-        None => uniq_name(crate::server::constants::DEFAULT_VIEW_NAME, &views.iter().map(|v| v.name.clone()).collect::<Vec<_>>()),
+        None => uniq_name(view_type.default_name(), &views.iter().map(|v| v.name.clone()).collect::<Vec<_>>()),
     };
     let order = order::between(views.last().map(|v| v.order), None);
-    Ok(view_repo::insert(c, table_id, &name, view_type, order, None)?)
+    let mut view = view_repo::insert(c, table_id, &name, view_type, order, None)?;
+    if view_type == ViewType::Kanban {
+        // Starts stacked by the table's first single select (none: the board asks for one).
+        let stack = field_repo::list(c, table_id)?.into_iter().find(|f| f.dto.field_type == crate::models::FieldType::SingleSelect);
+        view.options.stack_field_id = stack.map(|f| f.dto.id);
+        view_repo::save(c, &view)?;
+    }
+    Ok(view)
 }
 
 /// A copy named "<name> copy" right after the original, with its filter, sort, group, columns and options.
@@ -160,8 +167,14 @@ pub fn set_filter(c: &Connection, view_id: &str, filter: Option<FilterGroup>) ->
 /// Row height and frozen columns. The frozen count is kept within 1..=`MAX_FROZEN`: it counts the
 /// shown fields from the left, so nothing needs cleaning when a field goes.
 pub fn set_options(c: &Connection, view_id: &str, mut options: ViewOptions) -> AppResult<ViewDto> {
-    let (mut view, _) = require_view(c, view_id)?;
+    let (mut view, fields) = require_view(c, view_id)?;
     options.frozen_count = options.frozen_count.clamp(1, MAX_FROZEN);
+    if let Some(id) = &options.stack_field_id {
+        let ok = fields.iter().any(|f| f.dto.id == *id && f.dto.field_type == crate::models::FieldType::SingleSelect);
+        if !ok {
+            return Err(AppError::Invalid("A board is stacked by a single select field".into()));
+        }
+    }
     view.options = options;
     view_repo::save(c, &view)?;
     Ok(view)
@@ -239,6 +252,10 @@ pub fn prune_field(c: &Connection, f: &FieldDto, type_changed: bool) -> AppResul
         if !f.field_type.is_groupable() {
             view.group.retain(|g| g.field_id != f.id);
         }
+        // A board stacked by a field that is no longer a single select has no columns left.
+        if f.field_type != crate::models::FieldType::SingleSelect && view.options.stack_field_id.as_deref() == Some(f.id.as_str()) {
+            view.options.stack_field_id = None;
+        }
         if let Some(g) = &mut view.filter {
             prune(g, f, type_changed);
             if g.items.is_empty() {
@@ -279,6 +296,9 @@ pub fn remove_field_refs(c: &Connection, table_id: &str, field_id: &str) -> AppR
         }
         view.sort.retain(|s| s.field_id != field_id);
         view.group.retain(|g| g.field_id != field_id);
+        if view.options.stack_field_id.as_deref() == Some(field_id) {
+            view.options.stack_field_id = None;
+        }
         view.column_meta.remove(field_id);
         view_repo::save(c, &view)?;
     }
