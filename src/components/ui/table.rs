@@ -4,9 +4,44 @@ use dioxus::prelude::*;
 use tw_merge::tw_merge;
 
 #[component]
-pub fn TableWrapper(#[props(into, optional)] class: Option<String>, children: Element) -> Element {
+pub fn TableWrapper(
+    #[props(into, optional)] class: Option<String>,
+    // Local change: the grid makes its scroll area focusable and handles keys there.
+    #[props(optional)] onkeydown: Option<EventHandler<KeyboardEvent>>,
+    #[props(optional)] onmounted: Option<EventHandler<MountedEvent>>,
+    #[props(optional)] onfocus: Option<EventHandler<FocusEvent>>,
+    #[props(optional)] onblur: Option<EventHandler<FocusEvent>>,
+    children: Element,
+) -> Element {
     let merged = tw_merge!("overflow-auto rounded-md border max-h-96", class.as_deref().unwrap_or(""));
-    rsx! { div { "data-name": "TableWrapper", class: "{merged}", {children} } }
+    rsx! {
+        div {
+            "data-name": "TableWrapper",
+            class: "{merged}",
+            tabindex: if onkeydown.is_some() { "0" },
+            onkeydown: move |e| {
+                if let Some(h) = &onkeydown {
+                    h.call(e);
+                }
+            },
+            onmounted: move |e| {
+                if let Some(h) = &onmounted {
+                    h.call(e);
+                }
+            },
+            onfocus: move |e| {
+                if let Some(h) = &onfocus {
+                    h.call(e);
+                }
+            },
+            onblur: move |e| {
+                if let Some(h) = &onblur {
+                    h.call(e);
+                }
+            },
+            {children}
+        }
+    }
 }
 
 #[component]

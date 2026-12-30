@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use super::cell::save_cell;
+use super::grid_cursor::Move;
 use crate::components::popover::Popover;
 use crate::models::{CellValue, FieldDto, FieldType};
 use crate::modules::tables::hooks::use_table_state;
@@ -8,7 +9,14 @@ use crate::modules::tables::hooks::use_table_state;
 /// Single and multiple select: chips in the cell, a popover with the choices to change them.
 /// A single select closes after a pick and clears when its current choice is picked again.
 #[component]
-pub fn SelectCell(table_id: String, record_id: String, field: FieldDto, value: CellValue) -> Element {
+pub fn SelectCell(
+    table_id: String,
+    record_id: String,
+    field: FieldDto,
+    value: CellValue,
+    #[props(default)] editing: bool,
+    on_done: EventHandler<Move>,
+) -> Element {
     let state = use_table_state();
     let mut open = use_signal(|| false);
     let multi = field.field_type == FieldType::MultipleSelect;
@@ -17,8 +25,14 @@ pub fn SelectCell(table_id: String, record_id: String, field: FieldDto, value: C
 
     rsx! {
         Popover {
-            open: open(),
-            on_close: move |_| open.set(false),
+            // Opened with the mouse, or with Enter / Space on the active cell.
+            open: open() || editing,
+            on_close: move |_| {
+                open.set(false);
+                if editing {
+                    on_done.call(Move::Stay);
+                }
+            },
             class: "tg-choices",
             trigger: rsx! {
                 button { class: "grid-cell grid-chips", aria_label: "Choose", onclick: move |_| open.toggle(),
@@ -48,6 +62,9 @@ pub fn SelectCell(table_id: String, record_id: String, field: FieldDto, value: C
                             }
                             if !multi {
                                 open.set(false);
+                                if editing {
+                                    on_done.call(Move::Stay);
+                                }
                             }
                             let (t, r, f) = (t.clone(), r.clone(), f.clone());
                             state.spawn(async move {

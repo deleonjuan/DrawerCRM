@@ -2,7 +2,9 @@ use dioxus::prelude::*;
 
 use super::add_column::AddColumn;
 use super::add_row::AddRow;
-use super::cell::Cell;
+use super::cell::{save_cell, CellFrame};
+use super::grid_cursor::{provide_grid_cursor, EditStart};
+use super::grid_keys::{kind_of, nav_for, Kind};
 use super::column_header::ColumnHeader;
 use crate::components::ui::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableWrapper};
 use crate::models::CellValue;
@@ -18,6 +20,7 @@ use crate::modules::tables::hooks::use_table_state;
 pub fn Grid() -> Element {
     let state = use_table_state();
     provide_header_drag();
+    let cursor = provide_grid_cursor();
     let Some(data) = (state.data)() else {
         return rsx! { p { class: "grid-loading", "Loading…" } };
     };
@@ -29,8 +32,89 @@ pub fn Grid() -> Element {
         fields.iter().map(|f| data.view.column_meta.get(&f.id).and_then(|m| m.width).unwrap_or(FIELD_COL_PX)).collect();
     let width = grid_width_px(&widths);
 
+    // Keys act on the active cell while the grid itself (not an editor or a header input) has the focus.
+    let on_keydown = move |e: Event<KeyboardData>| {
+        if !(cursor.has_focus)() || cursor.is_editing() {
+            return;
+        }
+        let m = e.modifiers();
+        let cmd = m.meta() || m.ctrl();
+        let key = e.key();
+        if let Some(nav) = nav_for(&key, cmd, m.shift()) {
+            e.prevent_default();
+            cursor.go(state, nav);
+            return;
+        }
+        let Some(pos) = cursor.current(state) else { return };
+        let found = state.data.peek().as_ref().and_then(|d| {
+            let field = d.visible_fields().into_iter().find(|f| f.id == pos.field_id)?;
+            let value = d.records.iter().find(|r| r.id == pos.record_id)?.cells.get(&field.id).cloned().unwrap_or(CellValue::Null);
+            Some((d.table.id.clone(), field, value))
+        });
+        let Some((table_id, field, value)) = found else { return };
+        let kind = kind_of(field.field_type);
+        let save = move |v: CellValue| {
+            let (t, r, f) = (table_id.clone(), pos.record_id.clone(), pos.field_id.clone());
+            state.spawn(async move {
+                save_cell(state, t, r, f, v).await;
+            });
+        };
+        let mut cursor = cursor;
+        match key {
+            Key::Escape => cursor.clear(),
+            Key::Enter | Key::F2 => match kind {
+                Kind::Text | Kind::Popup => cursor.editing.set(Some(EditStart::Keep)),
+                Kind::Toggle => save(CellValue::Bool(!value.as_bool())),
+                _ => {}
+            },
+            Key::Delete | Key::Backspace if kind != Kind::ReadOnly => {
+                e.prevent_default();
+                save(if kind == Kind::Toggle { CellValue::Bool(false) } else { CellValue::Null });
+            }
+            Key::Character(c) if !cmd && !c.is_empty() => {
+                e.prevent_default();
+                if c == " " && !(state.selected)().is_empty() {
+                    state.toggle_selected(&pos_record(&cursor, state));
+                    return;
+                }
+                match kind {
+                    Kind::Text => cursor.editing.set(Some(EditStart::Replace(c))),
+                    Kind::Toggle if c == " " => save(CellValue::Bool(!value.as_bool())),
+                    Kind::Popup if c == " " => cursor.editing.set(Some(EditStart::Keep)),
+                    Kind::Rating => {
+                        if let Ok(n) = c.parse::<u8>() {
+                            if n <= field.rating_max().min(9) {
+                                save(CellValue::Number(f64::from(n)));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    };
+
     rsx! {
-        TableWrapper { class: "tg-scroll",
+        TableWrapper {
+            class: "tg-scroll",
+            onkeydown: on_keydown,
+            onmounted: move |e: MountedEvent| {
+                let mut c = cursor;
+                c.focus.set(Some(e.data()));
+            },
+            onfocus: move |_| {
+                let mut c = cursor;
+                c.has_focus.set(true);
+            },
+            onblur: move |_| {
+                let mut c = cursor;
+                c.has_focus.set(false);
+                // Clicking elsewhere ends the cursor; an editor or picker taking the focus doesn't.
+                if !c.is_editing() {
+                    c.active.set(None);
+                }
+            },
             Table { class: "tg", style: "width: {width}px",
                 colgroup {
                     col { style: "width: {INDEX_COL_PX}px" }
@@ -81,7 +165,7 @@ pub fn Grid() -> Element {
                                 TableCell {
                                     key: "{field.id}",
                                     class: if field.is_primary { "tg-cell tg-primary tg-frozen" } else { "tg-cell" },
-                                    Cell {
+                                    CellFrame {
                                         table_id: table_id.clone(),
                                         record_id: record.id.clone(),
                                         value: record.cells.get(&field.id).cloned().unwrap_or(CellValue::Null),
@@ -97,4 +181,9 @@ pub fn Grid() -> Element {
             }
         }
     }
+}
+
+/// The record id of the active cell (the cell the key was pressed on).
+fn pos_record(cursor: &super::grid_cursor::GridCursor, state: crate::modules::tables::hooks::TableState) -> String {
+    cursor.current(state).map(|p| p.record_id).unwrap_or_default()
 }

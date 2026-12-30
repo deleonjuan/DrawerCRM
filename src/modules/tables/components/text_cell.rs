@@ -1,10 +1,11 @@
 use dioxus::prelude::*;
 
 use super::cell::save_cell;
+use super::grid_cursor::{EditStart, Move};
 use crate::models::{CellValue, FieldDto, FieldType};
 use crate::modules::tables::hooks::use_table_state;
 
-/// What the editor shows for a stored value (dates are trimmed to what the input can hold).
+/// What the editor starts with for a stored value (dates are trimmed to what the input can hold).
 fn editable(field: &FieldDto, v: &CellValue) -> String {
     match v {
         CellValue::Number(n) => n.to_string(),
@@ -13,91 +14,145 @@ fn editable(field: &FieldDto, v: &CellValue) -> String {
     }
 }
 
-/// Text-like cell: single and long text, number, currency, date, email, phone, URL. Saves on
-/// Enter or when the cell loses focus; a failed save puts the last saved text back and shows the
-/// error. Numbers show formatted (symbol, precision) until focused.
+/// What the cell shows when it isn't being edited: numbers formatted (symbol, precision).
+fn shown(field: &FieldDto, v: &CellValue) -> String {
+    match v.as_number() {
+        Some(n) if field.field_type != FieldType::Rating => field.format_number(n),
+        _ => editable(field, v),
+    }
+}
+
+/// Text-like cell: single and long text, number, currency, date, email, phone, URL. At rest it is
+/// plain text; the input exists only while the cell is being edited (see `TextEditor`). A failed
+/// save leaves the stored value on show and reports the error.
 #[component]
-pub fn TextCell(table_id: String, record_id: String, field: FieldDto, value: CellValue) -> Element {
+pub fn TextCell(
+    table_id: String,
+    record_id: String,
+    field: FieldDto,
+    value: CellValue,
+    editing: bool,
+    start: EditStart,
+    on_done: EventHandler<Move>,
+) -> Element {
     let state = use_table_state();
-    let mut draft = use_signal(|| editable(&field, &value));
-    let mut saved = use_signal(|| editable(&field, &value));
-    let mut stored = use_signal(|| value.clone());
-    let mut focused = use_signal(|| false);
     let ft = field.field_type;
 
-    let commit = use_callback({
-        let field = field.clone();
-        move |_: ()| {
-            let text = draft();
-            if text == saved() {
-                return;
+    let commit = {
+        let (field, value) = (field.clone(), value.clone());
+        move |text: String, mv: Move| {
+            if text != editable(&field, &value) {
+                let new = if text.trim().is_empty() {
+                    Some(CellValue::Null)
+                } else if ft.is_numeric() {
+                    match text.trim().parse::<f64>() {
+                        Ok(n) => Some(CellValue::Number(n)),
+                        Err(_) => {
+                            state.report(ServerFnError::new("That isn't a number"));
+                            None
+                        }
+                    }
+                } else if ft == FieldType::Date {
+                    Some(CellValue::Date(text))
+                } else {
+                    Some(CellValue::Text(text))
+                };
+                if let Some(new) = new {
+                    let (t, r, f) = (table_id.clone(), record_id.clone(), field.id.clone());
+                    state.spawn(async move {
+                        save_cell(state, t, r, f, new).await;
+                    });
+                }
             }
-            let new = if text.trim().is_empty() {
-                CellValue::Null
-            } else if ft.is_numeric() {
-                match text.trim().parse::<f64>() {
-                    Ok(n) => CellValue::Number(n),
-                    Err(_) => {
-                        draft.set(saved());
-                        return state.report(ServerFnError::new("That isn't a number"));
-                    }
-                }
-            } else if ft == FieldType::Date {
-                CellValue::Date(text)
-            } else {
-                CellValue::Text(text)
-            };
-            let (table_id, record_id, field_id, field) = (table_id.clone(), record_id.clone(), field.id.clone(), field.clone());
-            state.spawn(async move {
-                match save_cell(state, table_id, record_id, field_id, new).await {
-                    Some(s) => {
-                        let t = editable(&field, &s);
-                        saved.set(t.clone());
-                        draft.set(t);
-                        stored.set(s);
-                    }
-                    None => draft.set(saved()),
-                }
-            });
+            on_done.call(mv);
         }
-    });
-
-    let shown = match (stored().as_number(), focused()) {
-        (Some(n), false) if ft != FieldType::Rating => field.format_number(n),
-        _ => draft(),
     };
+
+    if editing {
+        // A date input can't take a typed letter, so a date always starts with its own text.
+        let initial = match (&start, ft) {
+            (EditStart::Replace(c), t) if t != FieldType::Date => c.clone(),
+            _ => editable(&field, &value),
+        };
+        return rsx! {
+            TextEditor { field, initial, on_commit: move |(text, mv)| commit(text, mv), on_cancel: move |_| on_done.call(Move::Stay) }
+        };
+    }
+
+    // Only http(s) URLs are ever stored (the server checks), so the link can't run script.
+    let text = editable(&field, &value);
+    let link = match (ft, text.is_empty()) {
+        (_, true) => None,
+        (FieldType::Email, _) => Some(format!("mailto:{text}")),
+        (FieldType::Phone, _) => Some(format!("tel:{}", text.replace(' ', ""))),
+        (FieldType::Url, _) => Some(text.clone()),
+        _ => None,
+    };
+    rsx! {
+        div { class: "grid-cell-wrap",
+            div { class: "grid-cell grid-cell-display", "{shown(&field, &value)}" }
+            if let Some(href) = link {
+                a { class: "grid-link", href, target: "_blank", rel: "noopener noreferrer", title: "Open", "↗" }
+            }
+        }
+    }
+}
+
+/// The input of a cell being edited. Enter saves and moves down, Tab saves and moves right,
+/// Escape cancels, and leaving it saves without moving the cursor.
+#[component]
+fn TextEditor(field: FieldDto, initial: String, on_commit: EventHandler<(String, Move)>, on_cancel: EventHandler) -> Element {
+    let mut draft = use_signal(|| initial.clone());
+    let mut done = use_signal(|| false);
+    let ft = field.field_type;
+    let long = ft == FieldType::LongText;
     let input_type = match ft {
         FieldType::Date if field.include_time() => "datetime-local",
         FieldType::Date => "date",
         _ => "text",
     };
-    let on_key = move |e: Event<KeyboardData>| match e.key() {
-        Key::Enter if ft != FieldType::LongText => commit.call(()),
-        Key::Escape => draft.set(saved()),
-        _ => {}
+
+    let mut finish = move |mv: Move| {
+        if !done() {
+            done.set(true);
+            on_commit.call((draft(), mv));
+        }
     };
-    // Only http(s) URLs are ever stored (the server checks), so the link can't run script.
-    let link = match (ft, saved()) {
-        (_, s) if s.is_empty() => None,
-        (FieldType::Email, s) => Some(format!("mailto:{s}")),
-        (FieldType::Phone, s) => Some(format!("tel:{}", s.replace(' ', ""))),
-        (FieldType::Url, s) => Some(s),
-        _ => None,
+    let on_key = move |e: Event<KeyboardData>| {
+        let m = e.modifiers();
+        match e.key() {
+            // In a long text Enter is a new line; Cmd/Ctrl+Enter saves.
+            Key::Enter if !long || m.meta() || m.ctrl() => {
+                e.prevent_default();
+                finish(Move::Down);
+            }
+            Key::Tab => {
+                e.prevent_default();
+                finish(if m.shift() { Move::Left } else { Move::Right });
+            }
+            Key::Escape => {
+                e.prevent_default();
+                if !done() {
+                    done.set(true);
+                    on_cancel.call(());
+                }
+            }
+            _ => {}
+        }
+        e.stop_propagation(); // the grid's own keys are off while editing
     };
 
     rsx! {
         div { class: "grid-cell-wrap",
-            if ft == FieldType::LongText {
-                // ponytail: an inline textarea; swap for a popover editor if rows should stay one line.
+            if long {
                 textarea {
                     class: "grid-cell grid-cell-long",
                     value: "{draft}",
-                    oninput: move |e| draft.set(e.value()),
-                    onfocus: move |_| focused.set(true),
-                    onblur: move |_| {
-                        focused.set(false);
-                        commit.call(());
+                    onmounted: move |e| async move {
+                        let _ = e.set_focus(true).await;
                     },
+                    oninput: move |e| draft.set(e.value()),
+                    onblur: move |_| finish(Move::Blur),
                     onkeydown: on_key,
                 }
             } else {
@@ -105,18 +160,14 @@ pub fn TextCell(table_id: String, record_id: String, field: FieldDto, value: Cel
                     class: "grid-cell",
                     r#type: input_type,
                     inputmode: if ft.is_numeric() { "decimal" },
-                    value: "{shown}",
-                    oninput: move |e| draft.set(e.value()),
-                    onfocus: move |_| focused.set(true),
-                    onblur: move |_| {
-                        focused.set(false);
-                        commit.call(());
+                    value: "{draft}",
+                    onmounted: move |e| async move {
+                        let _ = e.set_focus(true).await;
                     },
+                    oninput: move |e| draft.set(e.value()),
+                    onblur: move |_| finish(Move::Blur),
                     onkeydown: on_key,
                 }
-            }
-            if let Some(href) = link {
-                a { class: "grid-link", href, target: "_blank", rel: "noopener noreferrer", title: "Open", "↗" }
             }
         }
     }

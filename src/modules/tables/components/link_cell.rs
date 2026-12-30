@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use super::cell::save_cell;
+use super::grid_cursor::Move;
 use crate::components::button::{Button, ButtonVariant};
 use crate::components::dialog::Dialog;
 use crate::models::{CellValue, FieldDto, LinkRef};
@@ -10,7 +11,14 @@ use crate::routes::Route;
 
 /// Linked records as chips (each opens its table); the pencil opens the picker.
 #[component]
-pub fn LinkCell(table_id: String, record_id: String, field: FieldDto, value: CellValue) -> Element {
+pub fn LinkCell(
+    table_id: String,
+    record_id: String,
+    field: FieldDto,
+    value: CellValue,
+    #[props(default)] editing: bool,
+    on_done: EventHandler<Move>,
+) -> Element {
     let state = use_table_state();
     let mut open = use_signal(|| false);
     let links = value.as_links().to_vec();
@@ -30,8 +38,19 @@ pub fn LinkCell(table_id: String, record_id: String, field: FieldDto, value: Cel
             }
             button { class: "grid-link-edit", aria_label: "Edit links", onclick: move |_| open.set(true), "✎" }
         }
-        if open() {
-            LinkPicker { table_id, record_id, field, current: links, on_close: move |_| open.set(false) }
+        if open() || editing {
+            LinkPicker {
+                table_id,
+                record_id,
+                field,
+                current: links,
+                on_close: move |_| {
+                    open.set(false);
+                    if editing {
+                        on_done.call(Move::Stay);
+                    }
+                },
+            }
         }
     }
 }

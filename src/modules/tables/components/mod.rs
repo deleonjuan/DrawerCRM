@@ -5,6 +5,8 @@ mod column_header;
 mod computed_cell;
 mod add_field_form;
 mod grid;
+mod grid_cursor;
+mod grid_keys;
 mod link_cell;
 mod select_cell;
 mod text_cell;

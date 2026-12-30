@@ -113,3 +113,11 @@
 .tg th.tg-add-col { padding: 0; }
 .tg th.tg-add-col button { width: 100% !important; height: 100% !important; min-height: 36px; border-radius: 0 !important; }
 .tg th.tg-add-col button:hover { background: rgba(255,255,255,.08); }
+
+/* Keyboard cursor (components/grid_cursor.rs): the active cell has a blue ring; the grid scrolls it
+   clear of the sticky header and the frozen index + primary columns. */
+.tg-scroll { scroll-padding-top: 37px; scroll-padding-left: 244px; }
+.tg-scroll:focus { outline: none; }
+.tg-hit { position: relative; height: 100%; }
+.tg-hit.is-active { box-shadow: inset 0 0 0 2px #0a84ff; }
+.grid-cell-display { line-height: 35px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
