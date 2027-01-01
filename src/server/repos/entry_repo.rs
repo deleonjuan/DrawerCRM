@@ -20,7 +20,7 @@ fn from_row(r: &rusqlite::Row) -> rusqlite::Result<EntryDto> {
     })
 }
 
-/// Without `occurred_time` the entry happened now.
+/// Without `occurred_time` the entry happened now, in local time like every other occurred_time.
 pub fn insert(
     c: &Connection,
     table_id: &str,
@@ -33,7 +33,7 @@ pub fn insert(
     let id = new_id(ENTRY);
     c.execute(
         "INSERT INTO record_entry (id, table_id, record_id, kind, title, body, occurred_time)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, strftime('%Y-%m-%dT%H:%M','now')))",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, strftime('%Y-%m-%dT%H:%M','now','localtime')))",
         params![id, table_id, record_id, kind.as_str(), title, body, occurred_time],
     )?;
     Ok(get(c, &id)?.expect("just inserted").0)

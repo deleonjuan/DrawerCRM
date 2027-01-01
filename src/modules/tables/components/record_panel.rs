@@ -234,7 +234,8 @@ fn PanelBody(table_id: String, record_id: String, state: TableState, local: bool
     rsx! {
         PageHeader { title: title.clone(), actions }
         div {
-            class: "rp page-body drawer-body",
+            // On Activity the chat scrolls itself, so its box can stay pinned to the bottom.
+            class: if activity() { "rp page-body drawer-body rp-chat" } else { "rp page-body drawer-body" },
             tabindex: "-1",
             onkeydown: move |e: Event<KeyboardData>| {
                 let m = e.modifiers();
