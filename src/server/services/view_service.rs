@@ -69,6 +69,16 @@ pub fn create_view(c: &Connection, table_id: &str, name: Option<String>, view_ty
         view.options.stack_field_id = stack.map(|f| f.dto.id);
         view_repo::save(c, &view)?;
     }
+    if view_type == ViewType::Calendar {
+        // Starts on the first date you can move records by, else a created/modified time.
+        let fields = field_repo::list(c, table_id)?;
+        let pick = fields
+            .iter()
+            .find(|f| f.dto.field_type == crate::models::FieldType::Date)
+            .or_else(|| fields.iter().find(|f| f.dto.field_type.is_date_like()));
+        view.options.date_field_id = pick.map(|f| f.dto.id.clone());
+        view_repo::save(c, &view)?;
+    }
     Ok(view)
 }
 
@@ -175,6 +185,11 @@ pub fn set_options(c: &Connection, view_id: &str, mut options: ViewOptions) -> A
             return Err(AppError::Invalid("A board is stacked by a single select field".into()));
         }
     }
+    if let Some(id) = &options.date_field_id {
+        if !fields.iter().any(|f| f.dto.id == *id && f.dto.field_type.is_date_like()) {
+            return Err(AppError::Invalid("A calendar is placed by a date field".into()));
+        }
+    }
     view.options = options;
     view_repo::save(c, &view)?;
     Ok(view)
@@ -256,6 +271,9 @@ pub fn prune_field(c: &Connection, f: &FieldDto, type_changed: bool) -> AppResul
         if f.field_type != crate::models::FieldType::SingleSelect && view.options.stack_field_id.as_deref() == Some(f.id.as_str()) {
             view.options.stack_field_id = None;
         }
+        if !f.field_type.is_date_like() && view.options.date_field_id.as_deref() == Some(f.id.as_str()) {
+            view.options.date_field_id = None;
+        }
         if let Some(g) = &mut view.filter {
             prune(g, f, type_changed);
             if g.items.is_empty() {
@@ -298,6 +316,9 @@ pub fn remove_field_refs(c: &Connection, table_id: &str, field_id: &str) -> AppR
         view.group.retain(|g| g.field_id != field_id);
         if view.options.stack_field_id.as_deref() == Some(field_id) {
             view.options.stack_field_id = None;
+        }
+        if view.options.date_field_id.as_deref() == Some(field_id) {
+            view.options.date_field_id = None;
         }
         view.column_meta.remove(field_id);
         view_repo::save(c, &view)?;

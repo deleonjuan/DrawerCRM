@@ -28,6 +28,48 @@ pub fn list_records_in(
     search: Option<&str>,
     today: &str,
 ) -> AppResult<Vec<RecordDto>> {
+    list_in_range(c, table_id, view_id, offset, limit, search, today, None)
+}
+
+/// Most days a calendar asks for at once (six weeks is 42).
+pub const MAX_RANGE_DAYS: i64 = 62;
+
+/// The view's rows whose date field `field_id` falls in `from..=to` (ISO dates), or with `range`
+/// None, the rows where it is empty. For the calendar, which can't rely on the first page of rows.
+pub fn list_records_by_date(
+    c: &Connection,
+    table_id: &str,
+    view_id: &str,
+    field_id: &str,
+    range: Option<(String, String)>,
+    search: Option<&str>,
+    today: &str,
+) -> AppResult<Vec<RecordDto>> {
+    if let Some((from, to)) = &range {
+        if from.len() != 10 || to.len() != 10 || validate::iso_date(from).is_err() || validate::iso_date(to).is_err() {
+            return Err(AppError::Invalid("That isn't a valid date range".into()));
+        }
+        let days: f64 = c.query_row("SELECT julianday(?2) - julianday(?1)", [from, to], |r| r.get(0))?;
+        if days < 0.0 || days as i64 >= MAX_RANGE_DAYS {
+            return Err(AppError::Invalid(format!("A range is 1 to {MAX_RANGE_DAYS} days")));
+        }
+    }
+    let range = range.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
+    // ponytail: at most one page (500) per range; a busier month needs paging here.
+    list_in_range(c, table_id, view_id, 0, MAX_PAGE_SIZE, search, today, Some((field_id, range)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_in_range(
+    c: &Connection,
+    table_id: &str,
+    view_id: &str,
+    offset: u32,
+    limit: u32,
+    search: Option<&str>,
+    today: &str,
+    range: Option<(&str, Option<(&str, &str)>)>,
+) -> AppResult<Vec<RecordDto>> {
     if !today.is_empty() && (today.len() != 10 || validate::iso_date(today).is_err()) {
         return Err(AppError::Invalid("Today isn't a valid date".into()));
     }
@@ -38,7 +80,19 @@ pub fn list_records_in(
         return Err(AppError::Invalid("Search text is too long".into()));
     }
     let ctx = record_query::QueryCtx::load(c, &fields, &t.db_table_name)?;
-    let q = record_query::build(&view, &fields, search, &t.db_table_name, &ctx, today);
+    let mut q = record_query::build(&view, &fields, search, &t.db_table_name, &ctx, today);
+    if let Some((field_id, range)) = range {
+        let f = fields.iter().find(|f| f.dto.id == field_id && f.dto.field_type.is_date_like()).ok_or(AppError::NotFound("field"))?;
+        let col = record_repo::column_sql(f);
+        // `where_sql` always has the trash clause, so this only narrows it.
+        match range {
+            Some((from, to)) => {
+                q.where_sql.push_str(&format!(" AND date({col}) BETWEEN ? AND ?"));
+                q.params.extend([Value::Text(from.to_string()), Value::Text(to.to_string())]);
+            }
+            None => q.where_sql.push_str(&format!(" AND ({col} IS NULL OR {col} = '')")),
+        }
+    }
     let exprs: HashMap<String, String> = ctx.computed.iter().map(|(id, x)| (id.clone(), x.sql.clone())).collect();
     let mut records = record_repo::list(
         c,

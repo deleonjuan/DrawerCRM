@@ -101,3 +101,22 @@ pub async fn merge_records(
 ) -> Result<crate::models::Trashed, ServerFnError> {
     crate::server::db::run(move |c| crate::server::services::duplicate_service::merge(c, &table_id, &keep_id, other_ids, choices)).await
 }
+
+/// The view's rows whose date field falls in `from..=to` (ISO dates); with both None, the rows
+/// where it is empty. For the calendar.
+#[post("/api/table/{table_id}/view/{view_id}/by-date")]
+pub async fn list_records_by_date(
+    table_id: String,
+    view_id: String,
+    field_id: String,
+    from: Option<String>,
+    to: Option<String>,
+    search: Option<String>,
+    today: String,
+) -> Result<Vec<RecordDto>, ServerFnError> {
+    crate::server::db::run(move |c| {
+        let range = from.zip(to);
+        crate::server::services::record_service::list_records_by_date(c, &table_id, &view_id, &field_id, range, search.as_deref(), &today)
+    })
+    .await
+}

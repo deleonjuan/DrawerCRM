@@ -379,14 +379,14 @@ pub struct SortItem {
     pub order: SortOrder,
 }
 
-/// What a view shows its records as. Only the grid so far; Kanban, calendar and form views come
-/// later as more variants.
+/// What a view shows its records as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ViewType {
     #[default]
     Grid,
     Kanban,
+    Calendar,
 }
 
 impl ViewType {
@@ -395,6 +395,7 @@ impl ViewType {
         match self {
             ViewType::Grid => "Grid view",
             ViewType::Kanban => "Kanban view",
+            ViewType::Calendar => "Calendar view",
         }
     }
 
@@ -402,6 +403,7 @@ impl ViewType {
         match self {
             ViewType::Grid => "grid",
             ViewType::Kanban => "kanban",
+            ViewType::Calendar => "calendar",
         }
     }
 
@@ -409,6 +411,7 @@ impl ViewType {
         match s {
             "grid" => Some(ViewType::Grid),
             "kanban" => Some(ViewType::Kanban),
+            "calendar" => Some(ViewType::Calendar),
             _ => None,
         }
     }
@@ -478,11 +481,13 @@ pub struct ViewOptions {
     pub frozen_count: u8,
     /// Kanban: the single select whose choices are the columns.
     pub stack_field_id: Option<String>,
+    /// Calendar: the date field that places records on days.
+    pub date_field_id: Option<String>,
 }
 
 impl Default for ViewOptions {
     fn default() -> Self {
-        ViewOptions { row_height: RowHeight::Short, frozen_count: 1, stack_field_id: None }
+        ViewOptions { row_height: RowHeight::Short, frozen_count: 1, stack_field_id: None, date_field_id: None }
     }
 }
 

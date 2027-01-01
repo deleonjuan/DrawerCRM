@@ -133,6 +133,11 @@ impl FieldType {
         matches!(self, FieldType::Date | FieldType::CreatedTime | FieldType::LastModifiedTime)
     }
 
+    /// Holds a date a calendar can place records by (only `Date` can be moved or set there).
+    pub fn is_date_like(self) -> bool {
+        matches!(self, FieldType::Date | FieldType::CreatedTime | FieldType::LastModifiedTime)
+    }
+
     /// Can a view group by it? Everything but long text and lookups (several values per cell).
     pub fn is_groupable(self) -> bool {
         !matches!(self, FieldType::LongText | FieldType::Lookup)

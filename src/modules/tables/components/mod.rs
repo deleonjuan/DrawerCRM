@@ -9,6 +9,7 @@ mod grid_actions;
 mod kanban_board;
 mod grid_cursor;
 mod grid_keys;
+mod calendar_view;
 mod duplicates;
 mod import_csv;
 mod group_header;
@@ -22,6 +23,7 @@ pub(crate) mod view_menu;
 mod header_actions;
 
 pub use grid::Grid;
+pub use calendar_view::CalendarView;
 pub use kanban_board::KanbanBoard;
 pub use view_menu::{provide_views, ViewSwitcher};
 pub use header_actions::TableHeaderActions;

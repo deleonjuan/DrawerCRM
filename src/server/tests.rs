@@ -1750,13 +1750,13 @@ mod view_options {
         let t = ts::create_table(&mut c, &base, None, None).unwrap();
         let view = view_service::default_view(&c, &t.id).unwrap();
         // A view that never had options: short rows, only the primary field frozen.
-        assert_eq!(view.options, ViewOptions { row_height: RowHeight::Short, frozen_count: 1, stack_field_id: None });
-        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Tall, frozen_count: 3, stack_field_id: None }).unwrap();
+        assert_eq!(view.options, ViewOptions { row_height: RowHeight::Short, frozen_count: 1, stack_field_id: None, date_field_id: None });
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Tall, frozen_count: 3, stack_field_id: None, date_field_id: None }).unwrap();
         assert_eq!((v.options.row_height, v.options.frozen_count), (RowHeight::Tall, 3));
         assert_eq!(view_service::default_view(&c, &t.id).unwrap().options, v.options); // saved
-        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Short, frozen_count: 0, stack_field_id: None }).unwrap();
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::Short, frozen_count: 0, stack_field_id: None, date_field_id: None }).unwrap();
         assert_eq!(v.options.frozen_count, 1);
-        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::ExtraTall, frozen_count: 99, stack_field_id: None }).unwrap();
+        let v = view_service::set_options(&c, &view.id, ViewOptions { row_height: RowHeight::ExtraTall, frozen_count: 99, stack_field_id: None, date_field_id: None }).unwrap();
         assert_eq!(v.options.frozen_count, crate::models::MAX_FROZEN);
         // Saving a filter or sort leaves them alone.
         view_service::set_sort(&c, &view.id, vec![]).unwrap();
@@ -1903,6 +1903,53 @@ mod kanban {
         vs::set_options(&c, &board.id, ViewOptions { stack_field_id: Some(again.id.clone()), ..Default::default() }).unwrap();
         trash_service::trash_field(&mut c, &again.id).unwrap();
         assert_eq!(vs::get_view(&c, &board.id).unwrap().options.stack_field_id, None);
+    }
+}
+
+mod calendar {
+    use super::setup;
+    use crate::models::{CellValue as V, Conjunction, FieldOptions as O, FieldType as T, FilterCondition, FilterGroup, FilterItem, FilterOperator, ViewOptions, ViewType};
+    use crate::server::services::{field_service as fs, record_service as rs, table_service as ts, trash_service, view_service as vs};
+
+    #[test]
+    fn a_calendar_is_placed_by_a_date_and_reads_a_range() {
+        let (mut c, base) = setup();
+        let t = ts::create_table(&mut c, &base, None, None).unwrap();
+        // No date field: the calendar falls back to the created time.
+        let created = fs::create_field(&mut c, &t.id, Some("Created".into()), T::CreatedTime, None).unwrap();
+        let first = vs::create_view(&c, &t.id, None, ViewType::Calendar).unwrap();
+        assert_eq!((first.name.as_str(), first.options.date_field_id.as_deref()), ("Calendar view", Some(created.id.as_str())));
+        let due = fs::create_field(&mut c, &t.id, Some("Due".into()), T::Date, Some(O::Date { include_time: true, highlight_overdue: false })).unwrap();
+        let cal = vs::create_view(&c, &t.id, None, ViewType::Calendar).unwrap();
+        assert_eq!(cal.options.date_field_id.as_deref(), Some(due.id.as_str())); // a movable date wins
+        let bad = ViewOptions { date_field_id: Some(t.fields[0].id.clone()), ..cal.options.clone() };
+        assert!(vs::set_options(&c, &cal.id, bad).is_err());
+
+        // Three records: Jan 5 (with a time), Feb 1, and no date.
+        let recs: Vec<String> = rs::list_records(&c, &t.id, 0, 10, None).unwrap().into_iter().map(|r| r.id).collect();
+        rs::update_cell(&c, &t.id, &recs[0], &due.id, V::Date("2027-01-05T10:30".into())).unwrap();
+        rs::update_cell(&c, &t.id, &recs[1], &due.id, V::Date("2027-02-01".into())).unwrap();
+        let ids = |from: Option<&str>, to: Option<&str>| {
+            let range = from.map(String::from).zip(to.map(String::from));
+            rs::list_records_by_date(&c, &t.id, &cal.id, &due.id, range, None, "").unwrap().into_iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(Some("2027-01-05"), Some("2027-01-31")), [recs[0].clone()]); // datetimes compare by day
+        assert_eq!(ids(Some("2027-01-06"), Some("2027-02-01")), [recs[1].clone()]);
+        assert_eq!(ids(None, None), [recs[2].clone()]);
+        assert!(rs::list_records_by_date(&c, &t.id, &cal.id, &due.id, Some(("2027-01-01".into(), "2027-03-31".into())), None, "").is_err());
+        assert!(rs::list_records_by_date(&c, &t.id, &cal.id, &due.id, Some(("2027-02-01".into(), "2027-01-01".into())), None, "").is_err());
+        assert!(rs::list_records_by_date(&c, &t.id, &cal.id, &t.fields[0].id, None, None, "").is_err());
+
+        // The view's own filter still applies.
+        let cond = FilterCondition { field_id: due.id.clone(), operator: FilterOperator::IsAfter, value: Some("2027-01-10".into()) };
+        vs::set_filter(&c, &cal.id, Some(FilterGroup { conjunction: Conjunction::And, items: vec![FilterItem::Condition(cond)] })).unwrap();
+        assert_eq!(ids(Some("2027-01-01"), Some("2027-02-28")), [recs[1].clone()]);
+
+        // Retyping or deleting the date field leaves the calendar without one.
+        fs::update_field(&mut c, &due.id, None, Some(T::SingleLineText), None).unwrap();
+        assert_eq!(vs::get_view(&c, &cal.id).unwrap().options.date_field_id, None);
+        trash_service::trash_field(&mut c, &created.id).unwrap();
+        assert_eq!(vs::get_view(&c, &first.id).unwrap().options.date_field_id, None);
     }
 }
 

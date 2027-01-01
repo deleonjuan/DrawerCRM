@@ -19,7 +19,8 @@ pub fn TableHeaderActions() -> Element {
     let Some((table_id, view_type)) = state.data.read().as_ref().map(|d| (d.table.id.clone(), d.view.view_type)) else {
         return rsx! {};
     };
-    let board = view_type == ViewType::Kanban;
+    // Boards and calendars have no rows to tick or group: only the view's own ⋯ menu.
+    let board = view_type != ViewType::Grid;
 
     rsx! {
         AddRecordButton { table_id: table_id.clone() }

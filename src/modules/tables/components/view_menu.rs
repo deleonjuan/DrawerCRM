@@ -59,10 +59,11 @@ fn view_icon(t: ViewType) -> Element {
     match t {
         ViewType::Grid => rsx! { icons::Table2 { class: "icon-svg".to_string() } },
         ViewType::Kanban => rsx! { icons::SquareKanban { class: "icon-svg".to_string() } },
+        ViewType::Calendar => rsx! { icons::CalendarDays { class: "icon-svg".to_string() } },
     }
 }
 
-/// The kinds of view you can add: grid and Kanban; the calendar shows as coming.
+/// The kinds of view you can add: grid, Kanban and calendar.
 /// (There is no form view: it is out of scope.)
 #[component]
 fn NewViewTypes(on_pick: EventHandler<ViewType>) -> Element {
@@ -81,9 +82,9 @@ fn NewViewTypes(on_pick: EventHandler<ViewType>) -> Element {
                 }
             }
             li {
-                button { class: "tb-option", disabled: true, title: "Coming soon",
-                    span { class: "tb-btn-icon" }
-                    "Calendar · coming soon"
+                button { class: "tb-option", onclick: move |_| on_pick.call(ViewType::Calendar),
+                    span { class: "tb-btn-icon", {view_icon(ViewType::Calendar)} }
+                    "Calendar"
                 }
             }
         }
@@ -195,6 +196,9 @@ pub fn ViewMoreMenu() -> Element {
         .as_ref()
         .map(|d| d.table.fields.iter().filter(|f| f.field_type == FieldType::SingleSelect).cloned().collect())
         .unwrap_or_default();
+    // Fields a calendar can place records by.
+    let datable: Vec<_> =
+        state.data.read().as_ref().map(|d| d.table.fields.iter().filter(|f| f.field_type.is_date_like()).cloned().collect()).unwrap_or_default();
     let current = ctl.current();
     let can_delete = ctl.list().len() > 1;
     let name = current.map(|v| v.name).unwrap_or_default();
@@ -231,6 +235,33 @@ pub fn ViewMoreMenu() -> Element {
                                 },
                                 span { class: "tb-btn-icon",
                                     if options.stack_field_id.as_deref() == Some(f.id.as_str()) {
+                                        icons::Check { class: "icon-svg".to_string() }
+                                    }
+                                }
+                                "{f.name}"
+                            }
+                        }
+                    }
+                }
+            } else if view_type == ViewType::Calendar {
+                h4 { class: "tb-menu-title", "Date field" }
+                ul { class: "tb-list",
+                    if datable.is_empty() {
+                        li { span { class: "tb-option tb-empty", "No date field yet" } }
+                    }
+                    for f in datable.iter().cloned() {
+                        li { key: "{f.id}",
+                            button {
+                                class: "tb-option",
+                                onclick: {
+                                    let (options, id) = (options.clone(), f.id.clone());
+                                    move |_| {
+                                        open.set(false);
+                                        state.set_options(ViewOptions { date_field_id: Some(id.clone()), ..options.clone() });
+                                    }
+                                },
+                                span { class: "tb-btn-icon",
+                                    if options.date_field_id.as_deref() == Some(f.id.as_str()) {
                                         icons::Check { class: "icon-svg".to_string() }
                                     }
                                 }
