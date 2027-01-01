@@ -96,3 +96,15 @@ pub fn delete_for_records(c: &Connection, ids: &[String]) -> rusqlite::Result<us
 pub fn delete_for_table(c: &Connection, table_id: &str) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM record_entry WHERE table_id = ?1", [table_id])
 }
+
+/// Moves the entries of `from` records onto `to` (a merge).
+pub fn move_to(c: &Connection, table_id: &str, from: &[String], to: &str) -> rusqlite::Result<usize> {
+    if from.is_empty() {
+        return Ok(0);
+    }
+    let marks = vec!["?"; from.len()].join(",");
+    c.execute(
+        &format!("UPDATE record_entry SET record_id = ? WHERE table_id = ? AND record_id IN ({marks})"),
+        params_from_iter([to, table_id].into_iter().chain(from.iter().map(String::as_str))),
+    )
+}

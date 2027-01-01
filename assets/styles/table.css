@@ -297,3 +297,28 @@
 .csv-col-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .csv-col-sample { font-size: 12px; color: rgba(255,255,255,.5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .csv-map .tb-select { width: 100%; }
+
+/* Find duplicates / merge (plan 24) */
+.dup-fields{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:6px 16px}
+.dup-fields legend{font-size:12px;opacity:.7;margin-bottom:6px;padding:0}
+.dup-check{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.dup-list{list-style:none;margin:0;padding:0;max-height:50vh;overflow-y:auto;border:1px solid rgba(255,255,255,.1);border-radius:8px}
+.dup-group{display:flex;align-items:center;gap:8px;padding:8px 10px}
+.dup-group + .dup-group{border-top:1px solid rgba(255,255,255,.08)}
+.dup-group-text{flex:1;min-width:0;display:flex;flex-direction:column}
+.dup-group-names{font-size:12px;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dup-merge{max-height:50vh;overflow:auto;border:1px solid rgba(255,255,255,.1);border-radius:8px}
+.dup-row{display:grid;grid-template-columns:120px repeat(var(--cols),minmax(140px,1fr));align-items:center}
+.dup-row + .dup-row{border-top:1px solid rgba(255,255,255,.08)}
+.dup-head{position:sticky;top:0;background:var(--panel-bg,#262626);z-index:1}
+.dup-row > *{padding:7px 10px;min-width:0}
+.dup-field{font-size:12px;opacity:.7}
+.dup-cell{display:flex;align-items:center;gap:6px;cursor:pointer;overflow:hidden}
+.dup-cell span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dup-empty{opacity:.4;font-style:italic}
+.dup-note{font-size:12px;opacity:.75}
+.dup-merge input, .dup-fields input{appearance:none;-webkit-appearance:none;width:15px;height:15px;margin:0;flex:none;border:1.5px solid rgba(255,255,255,.45);border-radius:50%;background:transparent;cursor:pointer}
+.dup-fields input[type=checkbox]{border-radius:4px}
+.dup-merge input:checked, .dup-fields input:checked{border-color:#6ea8fe;background:radial-gradient(circle,#6ea8fe 0 3.5px,transparent 4px)}
+.dup-fields input[type=checkbox]:checked{background:#6ea8fe}
+.dup-merge input:focus-visible, .dup-fields input:focus-visible{outline:2px solid #6ea8fe;outline-offset:2px}

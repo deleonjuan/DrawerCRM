@@ -11,6 +11,7 @@ use crate::components::popover::Popover;
 use crate::components::submenu::{FlyoutSide, SubMenu};
 use crate::models::{FieldType, RowHeight, ViewOptions, ViewSummary, ViewType};
 use crate::modules::tables::hooks::use_table_state;
+use super::duplicates::DuplicatesDialog;
 use super::import_csv::{ImportCsvDialog, PENDING_IMPORT};
 use crate::components::toast::use_toasts;
 use crate::modules::tables::queries::{create_view, delete_view, export_csv, list_views, rename_view};
@@ -174,6 +175,7 @@ pub fn ViewMoreMenu() -> Element {
     let mut renaming = use_signal(|| false);
     let mut confirm_delete = use_signal(|| false);
     let mut importing = use_signal(|| false);
+    let mut deduping = use_signal(|| false);
     let toasts = use_toasts();
     // The sidebar's "Import CSV…" opens the table and leaves its id here for us.
     let pending_table = ctl.table_id.clone();
@@ -305,6 +307,17 @@ pub fn ViewMoreMenu() -> Element {
                         "Export CSV"
                     }
                 }
+                li {
+                    button {
+                        class: "tb-option",
+                        onclick: move |_| {
+                            open.set(false);
+                            deduping.set(true);
+                        },
+                        span { class: "tb-btn-icon", icons::Copy { class: "icon-svg".to_string() } }
+                        "Find duplicates…"
+                    }
+                }
             }
             div { class: "tb-sep" }
             ul { class: "tb-list",
@@ -337,6 +350,9 @@ pub fn ViewMoreMenu() -> Element {
         }
         if importing() {
             ImportCsvDialog { on_close: move |_| importing.set(false) }
+        }
+        if deduping() {
+            DuplicatesDialog { on_close: move |_| deduping.set(false) }
         }
         if renaming() {
             RenameViewDialog {

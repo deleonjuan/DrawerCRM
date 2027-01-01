@@ -2,6 +2,7 @@
 pub mod base_service;
 pub mod computed;
 pub mod csv_service;
+pub mod duplicate_service;
 pub mod purge;
 mod convert;
 pub mod entry_service;

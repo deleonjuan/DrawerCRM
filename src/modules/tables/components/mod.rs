@@ -9,6 +9,7 @@ mod grid_actions;
 mod kanban_board;
 mod grid_cursor;
 mod grid_keys;
+mod duplicates;
 mod import_csv;
 mod group_header;
 mod record_activity;

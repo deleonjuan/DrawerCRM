@@ -707,6 +707,45 @@ mod links {
         assert_eq!(candidates(&c, &company.id, "", 0, 10).unwrap().len(), 3);
         assert_eq!(candidates(&c, &company.id, "gam", 0, 10).unwrap()[0].title, "Gamma");
     }
+
+    #[test]
+    fn duplicates_found_and_merged() {
+        use crate::models::EntryKind;
+        use crate::server::services::{duplicate_service, entry_service, trash_service};
+        let (mut c, people, cos, company, staff, p, co) = fixture();
+        let email = field_service::create_field(&mut c, &people.id, Some("Email".into()), FieldType::Email, None).unwrap();
+        let note = field_service::create_field(&mut c, &people.id, Some("Notes".into()), FieldType::SingleLineText, None).unwrap();
+        let owner = link(&mut c, &cos, &people, Relationship::ManyOne, true);
+        record_service::update_cell(&c, &people.id, &p[0], &email.id, V::Text("ann@x.com".into())).unwrap();
+        record_service::update_cell(&c, &people.id, &p[2], &email.id, V::Text("ANN@x.com".into())).unwrap();
+        record_service::update_cell(&c, &people.id, &p[2], &note.id, V::Text("vip".into())).unwrap();
+        set(&c, &people, &p[2], &company, &[&co[1]]).unwrap();
+        set(&c, &cos, &co[2], &owner, &[&p[2]]).unwrap();
+        entry_service::add_entry(&c, &people.id, &p[2], EntryKind::Note, None, "called".into(), None).unwrap();
+
+        let groups = duplicate_service::find_groups(&c, &people.id, &[email.id.clone()], false).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].key, "ann@x.com");
+        assert_eq!(groups[0].records.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), [p[0].clone(), p[2].clone()]);
+
+        let t = duplicate_service::merge(&mut c, &people.id, &p[0], vec![p[2].clone()], vec![]).unwrap();
+        let rows = record_service::list_records(&c, &people.id, 0, 10, None).unwrap();
+        assert_eq!(rows.len(), 2);
+        let ann = rows.iter().find(|r| r.id == p[0]).unwrap();
+        assert_eq!(ann.cells[&note.id], V::Text("vip".into())); // empty filled from the other
+        assert_eq!(ann.cells[&email.id], V::Text("ann@x.com".into())); // kept its own
+        assert_eq!(titles(&c, &people, &p[0], &company), ["Beta"]); // link moved
+        assert_eq!(titles(&c, &cos, &co[1], &staff), ["Ann"]); // and its mirror
+        assert_eq!(titles(&c, &cos, &co[2], &owner), ["Ann"]); // a one-way link pointing at Cy
+        assert_eq!(entry_service::list_entries(&c, &people.id, &p[0], &[EntryKind::Note]).unwrap().len(), 1);
+
+        // A chosen value wins; the merged-away record comes back from the trash.
+        trash_service::restore_batch(&mut c, &t.batch_id).unwrap();
+        assert_eq!(record_service::list_records(&c, &people.id, 0, 10, None).unwrap().len(), 3);
+        duplicate_service::merge(&mut c, &people.id, &p[0], vec![p[2].clone()], vec![(email.id.clone(), p[2].clone())]).unwrap();
+        let rows = record_service::list_records(&c, &people.id, 0, 10, None).unwrap();
+        assert_eq!(rows.iter().find(|r| r.id == p[0]).unwrap().cells[&email.id], V::Text("ANN@x.com".into()));
+    }
 }
 
 mod computed {

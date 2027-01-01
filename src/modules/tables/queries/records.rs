@@ -84,3 +84,20 @@ pub async fn export_csv(table_id: String, view_id: String, today: String) -> Res
     })
     .await
 }
+
+/// Groups of records that share the values of `field_ids` (`any`: one of them is enough).
+#[post("/api/table/{table_id}/duplicates")]
+pub async fn find_duplicates(table_id: String, field_ids: Vec<String>, any: bool) -> Result<Vec<crate::models::DuplicateGroup>, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::duplicate_service::find_groups(c, &table_id, &field_ids, any)).await
+}
+
+/// Merges `other_ids` into `keep_id`; `choices` are (field id, record id to take it from).
+#[post("/api/table/{table_id}/merge")]
+pub async fn merge_records(
+    table_id: String,
+    keep_id: String,
+    other_ids: Vec<String>,
+    choices: Vec<(String, String)>,
+) -> Result<crate::models::Trashed, ServerFnError> {
+    crate::server::db::run(move |c| crate::server::services::duplicate_service::merge(c, &table_id, &keep_id, other_ids, choices)).await
+}

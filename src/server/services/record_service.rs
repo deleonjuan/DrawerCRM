@@ -109,7 +109,7 @@ pub fn update_cell(
 }
 
 /// The write itself, inside the caller's transaction.
-fn write_cell(c: &Connection, t: &TableRow, field: &FieldRow, record_id: &str, value: CellValue) -> AppResult<CellValue> {
+pub(crate) fn write_cell(c: &Connection, t: &TableRow, field: &FieldRow, record_id: &str, value: CellValue) -> AppResult<CellValue> {
     if field.dto.field_type.is_computed() || field.dto.field_type.system_column().is_some() {
         return Err(AppError::Invalid("This field is read-only".into()));
     }
@@ -308,7 +308,7 @@ pub(super) fn normalize(f: &FieldDto, value: CellValue) -> AppResult<(CellValue,
 }
 
 /// These records as `list_records` shows them, in row order.
-fn fetch_records(c: &Connection, table_id: &str, db_table: &str, ids: &[String]) -> AppResult<Vec<RecordDto>> {
+pub(crate) fn fetch_records(c: &Connection, table_id: &str, db_table: &str, ids: &[String]) -> AppResult<Vec<RecordDto>> {
     let fields = field_repo::list(c, table_id)?;
     let ctx = record_query::QueryCtx::load(c, &fields, db_table)?;
     let exprs: HashMap<String, String> = ctx.computed.iter().map(|(k, x)| (k.clone(), x.sql.clone())).collect();

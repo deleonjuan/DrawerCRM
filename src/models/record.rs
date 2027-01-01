@@ -112,3 +112,10 @@ pub struct PasteResult {
     /// Choices added to select fields because the pasted names were new.
     pub new_choices: usize,
 }
+
+/// Records that look like the same thing, and what they share ("ann@x.com · Ann Smith").
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DuplicateGroup {
+    pub key: String,
+    pub records: Vec<RecordDto>,
+}
