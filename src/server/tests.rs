@@ -1609,6 +1609,26 @@ mod paste {
         tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
         tr::restore_batch(&mut f.c, &t.batch_id).unwrap();
     }
+
+    /// CSV export is what the view shows: visible fields only, every row (past the 500 page), its sort.
+    #[test]
+    fn exports_the_view_as_csv() {
+        use crate::models::{SortItem, SortOrder};
+        use crate::server::services::{csv_service, view_service as vs};
+        let mut f = fx();
+        let rows: Vec<Vec<String>> = (0..600).map(|i| vec![format!("R{i:03}"), i.to_string()]).collect();
+        rs::paste_cells(&mut f.c, &f.t.id, f.ids[..2].to_vec(), vec![], rows, 600).unwrap();
+        let view = vs::default_view(&f.c, &f.t.id).unwrap();
+        let hidden: Vec<String> = f.ids[2..].to_vec();
+        vs::set_hidden(&f.c, &view.id, &hidden, true).unwrap();
+        vs::set_sort(&f.c, &view.id, vec![SortItem { field_id: f.ids[1].clone(), order: SortOrder::Desc }]).unwrap();
+        let (name, csv) = csv_service::export_view(&f.c, &f.t.id, &view.id, "").unwrap();
+        assert_eq!(name, "Deals.csv");
+        let lines: Vec<&str> = csv.split("\r\n").collect();
+        assert_eq!(lines[0], "Name,Qty");
+        assert_eq!(lines[1], "R599,599");
+        assert_eq!(lines.len(), 1 + 600 + f.recs.len() + 1); // header, pasted rows, the table's starting rows, trailing ""
+    }
 }
 
 mod group_by {

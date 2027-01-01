@@ -1,6 +1,7 @@
 //! Rules and transactions. Server functions call these; tests call them directly.
 pub mod base_service;
 pub mod computed;
+pub mod csv_service;
 pub mod purge;
 mod convert;
 pub mod entry_service;

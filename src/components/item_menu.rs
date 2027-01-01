@@ -59,6 +59,8 @@ pub fn ItemMenu(
     on_deleted: EventHandler,
     on_duplicate: Option<EventHandler>,
     on_rename: Option<EventHandler>,
+    on_import: Option<EventHandler>,
+    on_export: Option<EventHandler>,
     #[props(default)] class: String,
 ) -> Element {
     let mut open = use_signal(|| false);
@@ -102,6 +104,32 @@ pub fn ItemMenu(
                                 },
                                 span { class: "tb-btn-icon", icons::Copy { class: "icon-svg".to_string() } }
                                 "Duplicate"
+                            }
+                        }
+                    }
+                    if let Some(import) = on_import {
+                        li {
+                            button {
+                                class: "tb-option",
+                                onclick: move |_| {
+                                    open.set(false);
+                                    import.call(());
+                                },
+                                span { class: "tb-btn-icon", icons::Upload { class: "icon-svg".to_string() } }
+                                "Import CSV…"
+                            }
+                        }
+                    }
+                    if let Some(export) = on_export {
+                        li {
+                            button {
+                                class: "tb-option",
+                                onclick: move |_| {
+                                    open.set(false);
+                                    export.call(());
+                                },
+                                span { class: "tb-btn-icon", icons::Download { class: "icon-svg".to_string() } }
+                                "Export CSV"
                             }
                         }
                     }

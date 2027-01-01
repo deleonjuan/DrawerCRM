@@ -73,3 +73,14 @@ pub async fn paste_cells(
     })
     .await
 }
+
+/// Saves what the view shows (visible fields, every row in its order) as CSV in Downloads; returns
+/// the file's path. `today` as in `list_records`.
+#[post("/api/table/{table_id}/view/{view_id}/export")]
+pub async fn export_csv(table_id: String, view_id: String, today: String) -> Result<String, ServerFnError> {
+    crate::server::db::run(move |c| {
+        let (name, csv) = crate::server::services::csv_service::export_view(c, &table_id, &view_id, &today)?;
+        crate::server::services::csv_service::save_to_downloads(&name, &csv)
+    })
+    .await
+}

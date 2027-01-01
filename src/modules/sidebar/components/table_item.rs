@@ -2,7 +2,11 @@ use dioxus::prelude::*;
 
 use crate::components::inline_edit::EditableText;
 use crate::components::item_menu::ItemMenu;
+use crate::components::toast::use_toasts;
 use crate::models::{DeleteKind, NodeDto};
+use crate::modules::tables::PENDING_IMPORT;
+use crate::modules::tables::queries::{export_csv, get_last_view};
+use crate::utils::today::today;
 use crate::modules::sidebar::hooks::{use_node_tree, Dragged};
 use crate::routes::Route;
 
@@ -42,6 +46,8 @@ pub fn TableItem(node: NodeDto, #[props(default)] nested: bool) -> Element {
     let rename_node = node.clone();
     let base_for_delete = route.base_id().map(String::from);
     let (menu_id, menu_name, dup_id) = (node.resource_id.clone(), node.name.clone(), node.resource_id.clone());
+    let (import_id, export_id, import_base) = (node.resource_id.clone(), node.resource_id.clone(), route.base_id().map(String::from));
+    let toasts = use_toasts();
 
     rsx! {
         div {
@@ -79,6 +85,26 @@ pub fn TableItem(node: NodeDto, #[props(default)] nested: bool) -> Element {
                     r.set(true);
                 },
                 on_duplicate: move |_| tree.duplicate_table(dup_id.clone()),
+                on_import: move |_| {
+                    // The dialog lives on the table page (undo, reload), so open the table and ask it.
+                    if let Some(base_id) = import_base.clone() {
+                        *PENDING_IMPORT.write() = Some(import_id.clone());
+                        nav.push(Route::TablePage { base_id, table_id: import_id.clone() });
+                    }
+                },
+                on_export: move |_| {
+                    let t = export_id.clone();
+                    spawn(async move {
+                        let saved = match get_last_view(t.clone()).await {
+                            Ok(v) => export_csv(t, v.id, today().await).await,
+                            Err(e) => Err(e),
+                        };
+                        match saved {
+                            Ok(path) => toasts.show(format!("Saved to {path}"), None),
+                            Err(e) => toasts.show(format!("Export failed: {e}"), None),
+                        }
+                    });
+                },
                 on_deleted: move |_| {
                     tree.reload();
                     // Leave the table if it was the one open.

@@ -11,7 +11,10 @@ use crate::components::popover::Popover;
 use crate::components::submenu::{FlyoutSide, SubMenu};
 use crate::models::{FieldType, RowHeight, ViewOptions, ViewSummary, ViewType};
 use crate::modules::tables::hooks::use_table_state;
-use crate::modules::tables::queries::{create_view, delete_view, list_views, rename_view};
+use super::import_csv::{ImportCsvDialog, PENDING_IMPORT};
+use crate::components::toast::use_toasts;
+use crate::modules::tables::queries::{create_view, delete_view, export_csv, list_views, rename_view};
+use crate::utils::today::today;
 use crate::routes::Route;
 
 /// The open table and view, and the table's list of views; shared by the title and the more menu.
@@ -170,6 +173,16 @@ pub fn ViewMoreMenu() -> Element {
     let mut open = use_signal(|| false);
     let mut renaming = use_signal(|| false);
     let mut confirm_delete = use_signal(|| false);
+    let mut importing = use_signal(|| false);
+    let toasts = use_toasts();
+    // The sidebar's "Import CSV…" opens the table and leaves its id here for us.
+    let pending_table = ctl.table_id.clone();
+    use_effect(move || {
+        if PENDING_IMPORT.read().as_deref() == Some(pending_table.as_str()) {
+            *PENDING_IMPORT.write() = None;
+            importing.set(true);
+        }
+    });
     let mut error = use_signal(|| None::<String>);
     let options = state.data.read().as_ref().map(|d| d.view.options.clone()).unwrap_or_default();
     let view_type = ctl.current().map(|v| v.view_type).unwrap_or_default();
@@ -269,6 +282,37 @@ pub fn ViewMoreMenu() -> Element {
                         class: "tb-option",
                         onclick: move |_| {
                             open.set(false);
+                            importing.set(true);
+                        },
+                        span { class: "tb-btn-icon", icons::Upload { class: "icon-svg".to_string() } }
+                        "Import CSV…"
+                    }
+                }
+                li {
+                    button {
+                        class: "tb-option",
+                        onclick: move |_| {
+                            open.set(false);
+                            let (t, v) = (ctl.table_id.clone(), ctl.view_id.clone());
+                            spawn(async move {
+                                match export_csv(t, v, today().await).await {
+                                    Ok(path) => toasts.show(format!("Saved to {path}"), None),
+                                    Err(e) => state.report(e),
+                                }
+                            });
+                        },
+                        span { class: "tb-btn-icon", icons::Download { class: "icon-svg".to_string() } }
+                        "Export CSV"
+                    }
+                }
+            }
+            div { class: "tb-sep" }
+            ul { class: "tb-list",
+                li {
+                    button {
+                        class: "tb-option",
+                        onclick: move |_| {
+                            open.set(false);
                             renaming.set(true);
                         },
                         span { class: "tb-btn-icon", icons::Pencil { class: "icon-svg".to_string() } }
@@ -290,6 +334,9 @@ pub fn ViewMoreMenu() -> Element {
                     }
                 }
             }
+        }
+        if importing() {
+            ImportCsvDialog { on_close: move |_| importing.set(false) }
         }
         if renaming() {
             RenameViewDialog {
