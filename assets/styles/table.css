@@ -195,8 +195,8 @@
 .view-switch:hover, .view-switch[aria-expanded="true"] { background: rgba(255,255,255,.08); }
 .view-switch:focus-visible { outline: 2px solid #4da3ff; outline-offset: 2px; }
 .view-switch-icon { display: inline-flex; width: 24px; height: 24px; flex: none; color: rgba(255,255,255,.75); }
-.view-switch { height: auto; min-height: 44px; padding: 4px 10px; text-align: left; }
-.view-switch-name { display: flex; flex-direction: column; min-width: 0; overflow: hidden; line-height: 1.2; }
+.view-switch { height: auto; min-height: 40px; padding: 2px 10px; text-align: left; }
+.view-switch-name { display: flex; flex-direction: column; min-width: 0; overflow: hidden; line-height: 1.4; }
 .view-switch-table { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .view-switch-view { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: rgba(255,255,255,.6); }
 .view-switch-chevron { width: 16px; height: 16px; flex: none; color: rgba(255,255,255,.6); }
@@ -234,6 +234,50 @@
 .kb-empty h2 { color: #fff; font-size: 18px; margin: 0 0 8px; }
 .kb-empty-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
 .tb-empty { color: rgba(255,255,255,.5); cursor: default; }
+
+/* Record panel tabs and the Activity timeline */
+.rp-tabs { display: flex; gap: 4px; margin: 0 0 12px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.rp-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; opacity: .6; font: inherit; font-size: 13px; padding: 6px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.rp-tab:hover { opacity: .9; }
+.rp-tab-on { opacity: 1; border-bottom-color: #6ea8fe; }
+.rp-tab-count { font-size: 11px; padding: 0 6px; border-radius: 999px; background: rgba(255,255,255,.12); }
+/* Activity: the chat runs edge to edge under the tabs, so its scrollbar sits on the drawer's border. */
+.rp-chat { overflow: hidden; padding-bottom: 0; gap: 0; }
+.rp-chat .rp-tabs { margin-bottom: 0; }
+.act { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 -20px; }
+/* A few notes sit at the bottom, like a chat: the first one's auto top margin takes the spare room. */
+.act-thread { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 12px; }
+.act-thread > :first-child { margin-top: auto; }
+.act-empty { opacity: .55; font-size: 13px; margin: auto; text-align: center; }
+.act-bubble { white-space: pre-wrap; }
+.act-bubble a { color: #6ea8fe; text-decoration: underline; }
+.act-foot { gap: 2px; min-height: 26px; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.act-tools { display: inline-flex; opacity: 0; pointer-events: none; transition: opacity .12s; }
+/* Keyboard focus shows them too, but not a click's focus (that kept them after the mouse left). */
+.act-note:hover .act-tools, .act-tools:has(:focus-visible) { opacity: 1; pointer-events: auto; }
+.act-tool { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 0; background: none; color: rgba(255,255,255,.75); cursor: pointer; }
+.act-tool:hover { background: rgba(255,255,255,.1); color: #fff; }
+.act-tool-danger:hover { background: rgba(255,90,90,.16); color: #ff8a8a; }
+.act-tool:focus-visible { outline: 2px solid #6ea8fe; outline-offset: 1px; }
+.act-tool .icon-svg { width: 14px; height: 14px; }
+.act-composer { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 20px 14px; border-top: 1px solid rgba(255,255,255,.06); }
+.act-editing { display: flex; align-items: center; gap: 6px; font-size: 12px; opacity: .75; padding: 0 4px; }
+.act-editing .icon-svg { width: 13px; height: 13px; }
+.act-editing span { flex: 1; }
+.act-editing-cancel { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 0; background: none; color: inherit; cursor: pointer; }
+.act-editing-cancel:hover { background: rgba(255,255,255,.08); }
+.act-editing-cancel .icon-svg { width: 13px; height: 13px; }
+/* 21px is half the one-line height: a pill for one line, a rounded rectangle as the text grows. */
+.act-box { display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 16px; border: 1px solid rgba(255,255,255,.12); border-radius: 21px; background: rgba(255,255,255,.05); transition: border-color .12s, background .12s; }
+.act-box:focus-within { border-color: #6ea8fe; background: rgba(255,255,255,.07); }
+/* field-sizing grows the box with its text where WebKit supports it; max-height caps it either way. */
+.act-text { flex: 1; min-width: 0; resize: none; field-sizing: content; min-height: 20px; max-height: 160px; font: inherit; font-size: 13px; line-height: 20px; color: inherit; background: none; border: 0; outline: none; padding: 5px 0; }
+.act-send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 0; background: #6ea8fe; color: #10233f; cursor: pointer; transition: background .12s, transform .12s; }
+.act-send:not(:disabled):hover { background: #8bb9ff; }
+.act-send:not(:disabled):active { transform: scale(.94); }
+.act-send:disabled { background: rgba(255,255,255,.1); color: rgba(255,255,255,.4); cursor: default; }
+.act-send .icon-svg { width: 15px; height: 15px; }
+
 .grid-cell-overdue { color: #ff8a80; }
 
 /* Choice colours in the field form. */

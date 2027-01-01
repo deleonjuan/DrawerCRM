@@ -81,6 +81,9 @@ pub struct RecordDetailDto {
     pub record: RecordDto,
     pub created_time: String,
     pub last_modified_time: Option<String>,
+    /// Notes, calls and meetings logged on it (for the Activity tab's count).
+    #[serde(default)]
+    pub entry_count: usize,
 }
 
 /// One cell to set (the batch endpoints take a list of these).

@@ -1,10 +1,12 @@
 mod delete;
+mod entries;
 mod fields;
 mod records;
 mod tables;
 mod views;
 
 pub use delete::{delete_item, delete_records, describe_delete, duplicate_field, duplicate_records, duplicate_table};
+pub use entries::{add_entry, delete_entry, edit_entry, list_entries};
 pub use fields::{add_choices, choice_usage, create_field, move_field, preview_field_change, rename_field, update_field};
 pub use records::{create_record, create_record_with, get_record, list_link_candidates, list_records, paste_cells, update_cell, update_cells};
 pub use tables::{create_table, get_table, list_base_tables, rename_table};

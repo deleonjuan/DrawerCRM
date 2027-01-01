@@ -1,5 +1,6 @@
 //! Plain SQL, one file per table. No transactions or rules here; services own those.
 pub mod base_repo;
+pub mod entry_repo;
 pub mod field_repo;
 pub mod folder_repo;
 pub mod link_repo;

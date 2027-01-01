@@ -2,6 +2,7 @@
 mod base;
 mod delete;
 mod display;
+mod entry;
 mod field;
 mod node;
 mod record;
@@ -10,6 +11,7 @@ mod table;
 mod view;
 
 pub use display::display;
+pub use entry::{EntryDto, EntryKind};
 pub use delete::{DeleteKind, DeleteSummary, TrashItem, TrashKind, TrashScope, Trashed};
 pub use base::{BaseDto, BaseListItem};
 pub use field::{Choice, FieldChangePreview, FieldDto, FieldOptions, FieldType, Relationship, RollupExpr, CHOICE_COLORS, choice_color, MAX_COLUMN_PX, MAX_PRECISION, MAX_RATING, MIN_COLUMN_PX};

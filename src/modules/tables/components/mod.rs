@@ -10,6 +10,7 @@ mod kanban_board;
 mod grid_cursor;
 mod grid_keys;
 mod group_header;
+mod record_activity;
 mod record_panel;
 mod link_cell;
 mod select_cell;
